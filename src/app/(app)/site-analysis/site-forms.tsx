@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { formatCurrency } from "@/lib/utils/currency";
 import { todayLocal } from "@/lib/utils/dates";
 
-const refreshSites = (key: unknown) => typeof key === "string" && key.startsWith("/api/sites");
+const refreshSites = (key: unknown) => typeof key === "string" && (key.startsWith("/api/sites") || key.startsWith("/api/dashboard") || key.startsWith("/api/excavators/performance"));
 
 /** Bucket / Brekar rate summary with the inline [Edit Rates] form. A change is effective-dated: earlier work and bills keep their old rates. */
 export function RatesCard({

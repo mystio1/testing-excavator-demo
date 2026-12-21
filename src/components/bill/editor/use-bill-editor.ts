@@ -171,7 +171,7 @@ export function useBillEditor({
           if ("siteName" in patch || "attachment" in patch) {
             const before = autoRate(r.siteName, r.attachment);
             const after = autoRate(next.siteName, next.attachment);
-            if (after != null && (!r.rate || Number(r.rate) === before)) next.rate = String(after);
+            if (!r.rate || Number(r.rate) === before) next.rate = String(after ?? "");
           }
           return next;
         }),

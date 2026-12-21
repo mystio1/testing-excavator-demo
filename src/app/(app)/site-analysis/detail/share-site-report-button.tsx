@@ -53,7 +53,8 @@ export function ShareSiteReportButton({
     return lines.join("\n");
   }
 
-  async function onShare() {
+  const [pdf, setPdf] = useState<Blob | null>(null);
+  async function handle(action: "generate" | "download" | "share") {
     const node = document.getElementById(SITE_REPORT_AREA_ID);
     if (!node) {
       setFailed("Could not find the report to share. Reload the page and try again.");
@@ -62,17 +63,23 @@ export function ShareSiteReportButton({
     setBusy(true);
     setFailed(null);
     try {
-      const blob = await nodeToPdfBlob(node);
+      if (!pdf) {
+        setPdf(await nodeToPdfBlob(node));
+        return;
+      }
+      const blob = pdf;
       const filename = `Site-${pdfNameSegment(siteName, "report")}-Analysis.pdf`;
       const text = message();
 
       if (Capacitor.isNativePlatform()) {
-        await FileSaver.shareFile({ data: await blobToBase64(blob), filename, mimeType: PDF_MIME, text });
+        const file = { data: await blobToBase64(blob), filename, mimeType: PDF_MIME };
+        if (action === "download") await FileSaver.saveAndOpenFile(file);
+        else await FileSaver.shareFile({ ...file, text });
         return;
       }
 
       const file = new File([blob], filename, { type: PDF_MIME });
-      if (navigator.canShare?.({ files: [file] })) {
+      if (action === "share" && navigator.canShare?.({ files: [file] })) {
         try {
           await navigator.share({ files: [file], title: `Site Analysis — ${siteName}`, text });
           return;
@@ -88,10 +95,11 @@ export function ShareSiteReportButton({
       a.href = url;
       a.download = filename;
       a.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      if (action === "download") return;
 
       window.open(
-        `https://wa.me/${waNumber(customerMobile)}?text=${encodeURIComponent(`${text}\n\n(${filename} attached)`)}`,
+        `https://wa.me/${waNumber(customerMobile)}?text=${encodeURIComponent(`${text}\n\n(${filename})`)}`,
         "_blank",
         "noopener,noreferrer",
       );
@@ -103,19 +111,19 @@ export function ShareSiteReportButton({
   }
 
   return (
-    <div className="flex flex-col gap-2">
-      <Button
-        type="button"
-        size="lg"
-        variant="outline"
-        className="h-11"
-        data-agent-id="share-site-report"
-        onClick={onShare}
-        disabled={busy}
-      >
-        <FileDown className="size-5" />
-        {busy ? "Preparing PDF..." : "Share Report (PDF)"}
-      </Button>
+    <div data-agent-id="share-site-report" className="flex flex-col gap-2">
+      {pdf ? (
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" disabled={busy} onClick={() => handle("download")}>
+            <FileDown className="size-5" /> Download
+          </Button>
+          <Button type="button" disabled={busy} variant="outline" onClick={() => handle("share")}>Share</Button>
+        </div>
+      ) : (
+        <Button type="button" disabled={busy} onClick={() => handle("generate")}>
+          {busy ? "Generating PDF..." : "Generate PDF"}
+        </Button>
+      )}
       {failed && (
         <p role="alert" className="text-sm font-medium text-destructive">
           {failed}

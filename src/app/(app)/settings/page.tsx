@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { ThemeSwitcher } from "@/components/theme-switcher";
 import { AppVersionFooter } from "@/components/app-version-footer";
+import { DieselPriceForm } from "./diesel-price-form";
 import { BusinessProfileForm } from "./business-profile-form";
 import { BillLetterheadForm } from "./bill-letterhead-form";
 import { BankAccountsSection } from "./bank-accounts-section";
@@ -53,6 +54,7 @@ export default function SettingsPage() {
             </Link>
           </CardContent>
         </Card>
+        <DieselPriceForm dieselPricePerLitre={business.dieselPricePerLitre ?? null} />
         <BusinessCodeCard code={business.code} />
         <AppLockSection hasPin={hasPin} />
         <ChangePasswordCard />

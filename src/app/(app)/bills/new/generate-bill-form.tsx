@@ -18,8 +18,6 @@ import { CheckboxField, ChoiceChip, Field } from "@/components/bill/editor/form-
 import { SubmitBar } from "@/components/bill/editor/submit-bar";
 import { DieselDeduction } from "@/components/bill/editor/diesel-fields";
 import { BillPreviewDialog } from "@/components/bill/bill-preview-dialog";
-import { mainAttachment, siteRateFor, sitesForCustomer, type SiteOption } from "@/components/bill/site-defaults";
-
 import { todayLocal } from "@/lib/utils/dates";
 type Session = {
   id: string;
@@ -27,6 +25,8 @@ type Session = {
   machineNumber: string | null;
   siteId: string;
   siteName: string;
+  bucketRate: number;
+  breakerRate: number;
   attachment: string | null;
   startDate: string;
   endDate: string;
@@ -43,14 +43,12 @@ type BankAccount = {
 
 export function GenerateBillForm({
   customerId,
-  sites,
   sessions,
   bankAccounts,
   businessGstNumber,
   nextNonGstNumber,
 }: {
   customerId: string;
-  sites: SiteOption[];
   sessions: Session[];
   bankAccounts: BankAccount[];
   businessGstNumber: string | null;
@@ -75,35 +73,12 @@ export function GenerateBillForm({
   const [selected, setSelected] = useState<Record<string, boolean>>(
     Object.fromEntries(sessions.map((s) => [s.id, true])),
   );
-  // Defaults from Site Analysis: the site these records are at (or the site linked to the
-  // customer), its saved rate for the main tool, and its name to print. All stay editable.
-  const defaults = useMemo(() => {
-    const siteIds = [...new Set(sessions.map((s) => s.siteId))];
-    const linked = sitesForCustomer(sites, customerId)[0];
-    const rateSite = siteIds.length === 1 ? sites.find((x) => x.id === siteIds[0]) : siteIds.length === 0 ? linked : undefined;
-    const tool =
-      mainAttachment(sessions) ??
-      (rateSite?.bucketRate ? "Bucket" : rateSite?.breakerRate ? "Breaker" : null);
-    return {
-      rateSite,
-      siteName: siteIds.length === 1 ? sessions[0].siteName : siteIds.length === 0 ? (linked?.name ?? "") : "",
-      attachment: tool ?? "",
-      rate: siteRateFor(rateSite, tool) ?? 0,
-    };
-  }, [sessions, sites, customerId]);
-  const [siteName, setSiteName] = useState(defaults.siteName);
-  const [ratePerHour, setRatePerHour] = useState(defaults.rate);
+  const [siteName, setSiteName] = useState(new Set(sessions.map(s => s.siteId)).size === 1 ? sessions[0].siteName : "");
+  const [tools, setTools] = useState<Record<string, string>>({});
+  const [rates, setRates] = useState<Record<string, string>>({});
   const [transportCharges, setTransportCharges] = useState(0);
   const [fuelCharges, setFuelCharges] = useState(0);
   const [extraCharges, setExtraCharges] = useState(0);
-  const [attachment, setAttachment] = useState(defaults.attachment);
-  /** A rate the owner has not overridden follows the tool: Bucket rate <-> Breaker rate. */
-  function changeAttachment(next: string) {
-    const autoRate = siteRateFor(defaults.rateSite, attachment) ?? 0;
-    const nextRate = siteRateFor(defaults.rateSite, next);
-    if (nextRate != null && (ratePerHour === 0 || ratePerHour === autoRate)) setRatePerHour(nextRate);
-    setAttachment(next);
-  }
   const formRef = useRef<HTMLFormElement>(null);
   const [preview, setPreview] = useState<null | {
     billDate: string;
@@ -123,7 +98,19 @@ export function GenerateBillForm({
   const defaultBankId =
     bankAccounts.find((b) => (billType === "GST" ? b.isDefaultForGst : b.isDefaultForNonGst))?.id ?? "";
 
-  const selectedSessions = useMemo(() => sessions.filter((s) => selected[s.id]), [sessions, selected]);
+  const selectedSessions = useMemo(() => sessions.filter(s => selected[s.id]).map(s => {
+    const attachment = s.attachment?.trim() || tools[s.id] || "";
+    const saved = /breaker|brekar/i.test(attachment) ? s.breakerRate : /bucket/i.test(attachment) ? s.bucketRate : 0;
+    const group = JSON.stringify([s.siteId, attachment, saved]);
+    return { ...s, attachment, group, ratePerHour: Number(rates[group] ?? saved) || 0 };
+  }), [sessions, selected, tools, rates]);
+  const groups = new Map<string, { row: typeof selectedSessions[number]; hours: number }>();
+  for (const row of selectedSessions) {
+    if (!row.attachment) continue;
+    const group = groups.get(row.group) ?? { row, hours: 0 };
+    group.hours += toPaise(row.totalHours);
+    groups.set(row.group, group);
+  }
   // Hours are summed in hundredths so 8.1 + 8.2 reads 16.3, not 16.299999999999997.
   const totalHours = fromPaise(selectedSessions.reduce((sum, s) => sum + toPaise(s.totalHours), 0));
   // Diesel already recorded against the selected work — the owner only prices it.
@@ -132,7 +119,7 @@ export function GenerateBillForm({
   // Preview of what the server will store: each line is hours × rate rounded to
   // paise and the lines are summed (exact integer paise, see money-preview.ts).
   const totals = useMemo(() => {
-    const subtotal = selectedSessions.reduce((sum, s) => sum + lineAmountPaise(s.totalHours, ratePerHour), 0);
+    const subtotal = selectedSessions.reduce((sum, s) => sum + lineAmountPaise(s.totalHours, s.ratePerHour), 0);
     const taxable =
       subtotal + toPaise(transportCharges) + toPaise(fuelCharges) + toPaise(extraCharges) - toPaise(discount);
     const tax = billType === "GST" ? gstTaxPaise(taxable, gstPercentage) : 0;
@@ -147,7 +134,6 @@ export function GenerateBillForm({
     };
   }, [
     selectedSessions,
-    ratePerHour,
     transportCharges,
     fuelCharges,
     extraCharges,
@@ -169,11 +155,10 @@ export function GenerateBillForm({
       customerId,
       workSessionIds: fd.getAll("workSessionIds"),
       billDate: fd.get("billDate"),
-      ratePerHour: Number(fd.get("ratePerHour")) || 0,
+      sessionPrices: Object.fromEntries(selectedSessions.map(s => [s.id, { attachment: s.attachment, ratePerHour: s.ratePerHour }])),
       transportCharges: Number(fd.get("transportCharges")) || 0,
       fuelCharges: Number(fd.get("fuelCharges")) || 0,
       extraCharges: Number(fd.get("extraCharges")) || 0,
-      attachment: attachment || undefined,
       siteName: siteName.trim() || undefined,
       discount: Number(fd.get("discount")) || 0,
       dieselLiters,
@@ -240,7 +225,7 @@ export function GenerateBillForm({
                   {s.machineNumber ? ` (${s.machineNumber})` : ""}
                 </span>
                 <span className="block text-muted-foreground">
-                  {s.siteName} · {formatDate(new Date(s.startDate))} – {formatDate(new Date(s.endDate))}
+                  {s.siteName} · {s.attachment || tools[s.id] || "Select tool"} · {formatDate(new Date(s.startDate))} – {formatDate(new Date(s.endDate))}
                 </span>
               </span>
               <span className="shrink-0 font-semibold whitespace-nowrap">{s.totalHours} hrs</span>
@@ -254,36 +239,23 @@ export function GenerateBillForm({
           <h2 className="text-base font-semibold">Rate &amp; Charges</h2>
           <div className="@container">
             <div className="grid grid-cols-2 gap-x-3 gap-y-4">
-              <Field label="Rate per Hour">
-                {(id) => (
-                  <Input
-                    id={id}
-                    name="ratePerHour"
-                    type="number"
-                    min="0"
-                    step="1"
-                    inputMode="decimal"
-                    value={ratePerHour || ""}
-                    onChange={(e) => setRatePerHour(Number(e.target.value) || 0)}
-                    className="h-11"
-                  />
-                )}
-              </Field>
-              <Field label="Attachment (Optional)">
-                {(id) => (
-                  <NativeSelect
-                    id={id}
-                    value={attachment}
-                    onChange={(e) => changeAttachment(e.target.value)}
-                    className="h-11 min-w-0"
-                  >
-                    <option value="">None</option>
-                    <option value="Bucket">Bucket</option>
-                    <option value="Breaker">Breaker</option>
-                  </NativeSelect>
-                )}
-              </Field>
-              <RateHint site={defaults.rateSite} />
+              {selectedSessions.filter(s => !s.attachment?.trim() || tools[s.id] !== undefined).map(s => (
+                <Field key={s.id} label={`Tool - ${s.excavatorName}, ${formatDate(new Date(s.startDate))}, ${s.totalHours} hrs`} className="col-span-2">
+                  {id => <NativeSelect id={id} required value={tools[s.id] ?? ""}
+                    onChange={e => setTools({ ...tools, [s.id]: e.target.value })}>
+                    <option value="">Select tool</option>
+                    <option>Bucket</option><option>Breaker</option><option>Chaining</option><option>Other</option>
+                  </NativeSelect>}
+                </Field>
+              ))}
+              {Array.from(groups.values(), ({ row, hours }) => (
+                <Field key={row.group} className="col-span-2"
+                  label={`${row.siteName} / ${row.attachment} - ${fromPaise(hours)} hrs - Rate per hour`}>
+                  {id => <Input id={id} type="number" required min="0.01" step="0.01" inputMode="decimal"
+                    value={rates[row.group] ?? (row.ratePerHour || "")}
+                    onChange={e => setRates({ ...rates, [row.group]: e.target.value })} />}
+                </Field>
+              ))}
               <Field label="Site Name on Bill" className="col-span-2">
                 {(id) => (
                   <Input
@@ -557,13 +529,13 @@ export function GenerateBillForm({
           items: selectedSessions.map((s) => ({
             excavatorName: s.excavatorName,
             machineNumber: s.machineNumber,
-            attachment: attachment || null,
+            attachment: s.attachment,
             siteName: siteName.trim() || s.siteName,
             fromDate: new Date(s.startDate),
             toDate: new Date(s.endDate),
             hours: s.totalHours,
-            ratePerHour,
-            amount: fromPaise(lineAmountPaise(s.totalHours, ratePerHour)),
+            ratePerHour: s.ratePerHour,
+            amount: fromPaise(lineAmountPaise(s.totalHours, s.ratePerHour)),
           })),
           subtotal: totals.subtotal,
           transportCharges,
@@ -583,30 +555,5 @@ export function GenerateBillForm({
         }}
       />
     </form>
-  );
-}
-
-/** What Site Analysis has saved for the site, so the owner can see where the rate came from. */
-function RateHint({ site }: { site: SiteOption | undefined }) {
-  if (!site) return null;
-  const has = (r: number | null | undefined) => r != null && Number(r) > 0;
-  return (
-    <p className="col-span-2 -mt-2 text-xs text-muted-foreground">
-      {has(site.bucketRate) || has(site.breakerRate) ? (
-        <>
-          Saved rates for <span className="font-semibold">{site.name}</span>:{" "}
-          {[
-            has(site.bucketRate) ? `Bucket ${formatCurrency(Number(site.bucketRate))}/hr` : null,
-            has(site.breakerRate) ? `Breaker ${formatCurrency(Number(site.breakerRate))}/hr` : null,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </>
-      ) : (
-        <span className="text-amber-700 dark:text-amber-400">
-          No rate saved for {site.name} yet — enter it here, or save it in Site Analysis to fill it in next time.
-        </span>
-      )}
-    </p>
   );
 }

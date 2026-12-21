@@ -22,6 +22,8 @@ type Session = {
   machineNumber: string | null;
   siteId: string;
   siteName: string;
+  bucketRate: number;
+  breakerRate: number;
   attachment: string | null;
   startDate: string;
   endDate: string;
@@ -188,7 +190,7 @@ export default function NewBillPage() {
         )}
         <GenerateBillForm
           customerId={customerId}
-          sites={sites}
+          key={JSON.stringify(full.sessions.map((s) => s.id))}
           sessions={full.sessions}
           bankAccounts={full.bankAccounts}
           businessGstNumber={full.businessGstNumber}

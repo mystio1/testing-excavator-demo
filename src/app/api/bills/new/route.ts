@@ -41,18 +41,27 @@ export const GET = withApi("bills.new-form", async (req) => {
     customers,
     sites,
     excavators,
-    sessions: sessions.map((s) => ({
-      id: s.id,
-      excavatorName: s.excavator.name,
-      machineNumber: s.excavator.machineNumber,
-      siteId: s.siteId,
-      siteName: s.site.name,
-      attachment: s.attachment,
-      startDate: s.startDate,
-      endDate: s.endDate ?? s.startDate,
-      totalHours: s.totalHours,
-      dieselLiters: s.dieselLiters ?? 0,
-    })),
+    sessions: sessions.map((s) => {
+      // Match Site Analysis for dates before the first rate and ties on the same day.
+      const history = s.site.rateHistory;
+      const rates = history.find((h) => h.effectiveFrom <= s.startDate)
+        ?? history.find((h) => h.effectiveFrom.getTime() === history.at(-1)?.effectiveFrom.getTime())
+        ?? s.site;
+      return {
+        bucketRate: Number(rates.bucketRate),
+        breakerRate: Number(rates.breakerRate),
+        id: s.id,
+        excavatorName: s.excavator.name,
+        machineNumber: s.excavator.machineNumber,
+        siteId: s.siteId,
+        siteName: s.site.name,
+        attachment: s.attachment,
+        startDate: s.startDate,
+        endDate: s.endDate ?? s.startDate,
+        totalHours: s.totalHours,
+        dieselLiters: s.dieselLiters ?? 0,
+      };
+    }),
     bankAccounts,
     businessGstNumber: business.gstNumber,
     nextNonGstNumber,

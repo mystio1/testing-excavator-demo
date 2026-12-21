@@ -45,6 +45,11 @@ model Business {
   // deliberately sets a cap; enforced at operator creation and bill
   // creation respectively.
   frozen         Boolean @default(false)
+  purgeAfter DateTime?
+  frozenBeforeDeletion Boolean?
+  @@index([purgeAfter])
+  dieselPricePerLitre Decimal? @db.Decimal(10, 2)
+  billTemplate String @default("STANDARD")
   // Per-business switch for the assistant. On by default; support turns it off
   // for one business without a deploy when it misbehaves for them, and the
   // owner keeps the whole app. Checked on the server, so turning it off is not
@@ -212,7 +217,22 @@ model User {
 // each time a job starts, so job history stays accurate even after the
 // pairing later changes; OperatorAssignment is the append-only history of
 // every pairing this machine has had.
+model MonthlyHire {
+  id String @id @default(cuid())
+  businessId String
+  excavatorId String
+  excavator Excavator @relation(fields: [excavatorId], references: [id], onDelete: Cascade)
+  rate Decimal @db.Decimal(14, 2)
+  party String?
+  location String?
+  contact String?
+  start DateTime @db.Date
+  end DateTime? @db.Date
+  @@index([businessId, excavatorId])
+}
+
 model Excavator {
+  monthlyHires MonthlyHire[]
   id                 String    @id @default(cuid())
   version            Int       @default(0) // optimistic concurrency: bumped on every update
   businessId         String
@@ -659,6 +679,7 @@ model ServiceItem {
 }
 
 model ServiceRecord {
+  @@index([excavatorId, serviceType, createdAt])
   id                 String   @id @default(cuid())
   businessId         String
   excavatorId        String
@@ -1071,4 +1092,12 @@ model OperatorJoinRequest {
   @@index([businessId, status])
   @@index([mobile])
   @@index([expiresAt])
+}
+
+// A support notification survives the tenant cascade, without customer details.
+model PurgeNotice {
+  id String @id @default(cuid())
+  code String
+  completedAt DateTime @default(now())
+  @@index([completedAt])
 }

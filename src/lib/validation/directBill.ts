@@ -33,6 +33,8 @@ export const generateDirectBillSchema = z
     notes: z.string().trim().optional(),
     showCustomerPhone: z.boolean().default(true),
   })
+  .refine(d => !d.bucketHours || d.bucketRate >= 0.01, { message: "Enter the Bucket rate", path: ["bucketRate"] })
+  .refine(d => !d.breakerHours || d.breakerRate >= 0.01, { message: "Enter the Breaker rate", path: ["breakerRate"] })
   .refine((data) => data.billType !== "GST" || !!data.billNumber, {
     message: "Enter a GST bill number",
     path: ["billNumber"],

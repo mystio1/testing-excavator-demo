@@ -1,3 +1,5 @@
+import { businessDay } from "@/lib/monthly";
+import { completionSchema, type Completion } from "@/lib/validation/serviceRecord";
 import { db } from "@/lib/db";
 import { fail } from "@/lib/api-error";
 import { recordAudit, type AuditActor } from "@/lib/audit";
@@ -217,13 +219,7 @@ export async function listServiceHistory(businessId: string, excavatorId: string
   });
 }
 
-/**
- * nextServiceDueHour is derived from whichever serviced component has the
- * soonest projected due hour among the ones with a configured
- * defaultIntervalHours (never fabricated for components the owner hasn't
- * configured an interval for) — falls back to null (business/machine
- * default interval keeps driving computeServiceStatus in that case).
- */
+// Component schedules remain independent of the main interval.
 export async function createServiceRecord(
   businessId: string,
   actor: AuditActor,
@@ -263,6 +259,7 @@ export async function createServiceRecord(
       data: {
         businessId,
         excavatorId: input.excavatorId,
+        serviceType: "GENERAL",
         serviceDate: new Date(input.serviceDate),
         hourMeterAtService,
         cost: totalCost,
@@ -302,6 +299,45 @@ export async function createServiceRecord(
       details: { excavatorId: excavator.id, totalCost: totalCost.toFixed(2), excavatorMeter },
     });
 
+    return { record } as const;
+  });
+}
+
+export async function completeBasicService(businessId: string, actor: AuditActor, excavatorId: string, body: Completion) {
+  const input = completionSchema.parse(body);
+  return withTx(undefined, async tx => {
+    if (!await lockOwnedExcavator(tx, businessId, excavatorId)) return fail("NOT_FOUND", "Machine not found");
+    const machine = await tx.excavator.findFirst({
+      where: { id: excavatorId, businessId, isArchived: false },
+      include: { business: { select: { defaultServiceIntervalHrs: true } } },
+    });
+    if (!machine) return fail("NOT_FOUND", "Machine not found");
+    const reading = machine.currentHourMeter;
+    if (reading !== input.expectedMeter) return fail("CONFLICT", "The meter changed. Refresh and confirm the new reading.");
+    const duplicate = await tx.serviceRecord.findFirst({
+      where: { businessId, excavatorId, serviceType: "BASIC_INTERVAL", hourMeterAtService: reading },
+    });
+    if (duplicate) return fail("CONFLICT", "Basic service already completed at this reading.");
+    const names = ["Engine Oil", "Oil Filter", "Fuel Filter"];
+    if (input.airFilter) names.push("Air Filter");
+    if (input.wearParts) names.push("Wear Parts");
+    const items = [];
+    for (const name of names) {
+      const item = await tx.serviceItem.findFirst({ where: { businessId, name }, orderBy: { isDefault: "desc" } })
+        ?? await tx.serviceItem.create({ data: { businessId, name, category: name === "Wear Parts" ? "Other" : "Engine" } });
+      items.push({ serviceItemId: item.id, action: "Replaced", done: true, cost: 0 });
+    }
+    const interval = machine.serviceIntervalHrs ?? machine.business.defaultServiceIntervalHrs;
+    const record = await tx.serviceRecord.create({
+      data: {
+        businessId, excavatorId, serviceType: "BASIC_INTERVAL", serviceDate: new Date(businessDay()),
+        hourMeterAtService: reading, nextServiceDueHour: roundHours(reading + interval),
+        notes: input.notes || null, cost: round2(input.cost), items: { create: items },
+      },
+      include: { items: true },
+    });
+    await recordAudit(tx, { businessId, actor, action: "serviceRecord.create", entityType: "ServiceRecord",
+      entityId: record.id, after: record, details: { excavatorId, interval, checklist: names } });
     return { record } as const;
   });
 }

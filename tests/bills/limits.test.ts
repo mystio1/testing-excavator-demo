@@ -15,7 +15,7 @@ import { billInput, directInput, failed, ok, summaryInput, uniq } from "./helper
  */
 
 const day = "2026-10-02";
-const row = { excavatorId: "m1", siteName: "S", fromDate: day, toDate: day, hours: 1, ratePerHour: 1 };
+const row = { attachment: "Bucket", excavatorId: "m1", siteName: "S", fromDate: day, toDate: day, hours: 1, ratePerHour: 1 };
 
 describe("a bill has at most MAX_BILL_ROWS rows", () => {
   it("is 1000", () => {

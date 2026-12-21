@@ -111,15 +111,16 @@ export function AddServiceDialog({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button size="lg" className="h-11" />}>
+      <DialogTrigger render={<Button variant="secondary" className="h-auto min-h-11 whitespace-normal" />}>
         <Wrench className="size-4" />
-        Add Service
+        General Maintenance / Part Replacement
       </DialogTrigger>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Add Service</DialogTitle>
+          <DialogTitle>General Maintenance / Part Replacement</DialogTitle>
         </DialogHeader>
         <div className="flex flex-col gap-4">
+          <p className="text-sm text-muted-foreground">This records component work without restarting the basic service interval. A higher reading advances the machine meter.</p>
           <form id="add-service-form" onSubmit={onSubmit} className="contents">
           <div className="grid grid-cols-2 gap-4">
             <div className="flex flex-col gap-2">
@@ -131,7 +132,7 @@ export function AddServiceDialog({
               <Input id="hourMeterAtService"
                 name="hourMeterAtService"
                 type="number"
-                step="0.1"
+                step="0.01"
                 min="0"
                 defaultValue={currentHourMeter}
                 required
@@ -283,7 +284,7 @@ export function AddServiceDialog({
               className="h-12 w-full text-base"
               disabled={pending || selectedCount === 0}
             >
-              {pending ? "Saving..." : `Save Service (${selectedCount} item${selectedCount === 1 ? "" : "s"})`}
+              {pending ? "Saving..." : `Save Maintenance (${selectedCount} item${selectedCount === 1 ? "" : "s"})`}
             </Button>
           </DialogFooter>
         </div>

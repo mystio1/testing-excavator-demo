@@ -41,7 +41,11 @@ export const generateBillSchema = z
     /** Site name to print on every line; blank = each work record's own site. */
     siteName: z.string().trim().max(200, "Site name is too long").optional(),
     billDate: dateField(),
-    ratePerHour: money("Must be 0 or more"),
+    ratePerHour: money().min(0.01).optional(),
+    sessionPrices: z.record(z.string(), z.object({
+      attachment: z.string().trim().min(1),
+      ratePerHour: money().min(0.01).multipleOf(0.01),
+    })).optional(),
     transportCharges: money().default(0),
     fuelCharges: money().default(0),
     extraCharges: money().default(0),
@@ -57,6 +61,9 @@ export const generateBillSchema = z
     notes: z.string().trim().optional(),
     showCustomerPhone: z.boolean().default(true),
   })
+  .refine((data) => data.sessionPrices
+    ? data.workSessionIds.every((id) => Object.hasOwn(data.sessionPrices!, id))
+    : data.ratePerHour != null, { message: "Enter a rate for every selected record" })
   .refine((data) => data.billType !== "GST" || !!data.billNumber, {
     message: "Enter a GST bill number",
     path: ["billNumber"],
@@ -85,11 +92,11 @@ export const billItemInputSchema = z
     id: z.string().optional(),
     excavatorId: z.string().min(1, "Select a machine on every row"),
     siteName: z.string().trim().min(1, "Enter a site on every row"),
-    attachment: z.string().trim().optional(),
+    attachment: z.string().trim().min(1, "Choose a tool on every row"),
     fromDate: dateField("Enter a date on every row"),
     toDate: dateField("Enter a date on every row"),
     hours: hours("Hours must be 0 or more"),
-    ratePerHour: money("Rate must be 0 or more"),
+    ratePerHour: money().min(0.01, "Enter a rate on every row"),
   })
   .refine((i) => new Date(i.toDate) >= new Date(i.fromDate), {
     message: "A row's end date is before its start date",
@@ -156,6 +163,8 @@ export const updateBillSchema = z
     expectedVersion: z.number().int().min(0).optional(),
     reason: z.string().trim().max(500).optional(),
   })
+  .refine(d => !d.bucketHours || d.bucketRate >= 0.01, { message: "Enter the Bucket rate" })
+  .refine(d => !d.breakerHours || d.breakerRate >= 0.01, { message: "Enter the Breaker rate" })
   .refine((data) => data.billType !== "GST" || data.gstPercentage != null, {
     message: "Select a GST rate",
     path: ["gstPercentage"],
@@ -215,3 +224,14 @@ export function parseExpectedVersion(req: Request): number | undefined {
   if (!Number.isInteger(n) || n < 0) throw new ApiHttpError("BAD_REQUEST", "expectedVersion must be a non-negative integer");
   return n;
 }
+
+/** GET /api/bills/direct/hours — the recorded hours a direct bill for this
+ * customer, machine and period would cover. */
+export const directBillHoursQuerySchema = z
+  .object({
+    customerId: z.string().trim().min(1).max(128),
+    excavatorId: z.string().trim().min(1).max(128),
+    from: isoDay,
+    to: isoDay,
+  })
+  .refine((q) => q.from <= q.to, "'From' must be on or before 'To'");

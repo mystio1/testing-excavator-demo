@@ -127,6 +127,7 @@ export function submitBlocker(input: {
   if (!fields.customerId) return "Choose a customer";
   if (!isDirect) {
     if (rows.length === 0) return "Add at least one row";
+    if (rows.some(r => !r.attachment || num(r.rate) < 0.01)) return "Choose a tool and enter a rate on every row";
     if (rows.some((r) => !r.excavatorId || !r.siteName.trim() || num(r.hours) <= 0)) {
       return "Every row needs a machine, a site and hours";
     }

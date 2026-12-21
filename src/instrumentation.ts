@@ -15,6 +15,10 @@ export async function register() {
   const { errors, warnings } = checkConfig(process.env, isProduction);
   // Problems only, never values. /api/health/ready reports the same errors, so an
   // uptime monitor pointed at it alerts on a bad deploy instead of users finding it.
+  if (isProduction && !errors.length && process.env.NEXT_PHASE !== "phase-production-build") {
+    const { startPurgeWorker } = await import("@/lib/services/purgeExpired");
+    startPurgeWorker();
+  }
   if (errors.length > 0) logger.error("startup: configuration is invalid", undefined, { problems: errors });
   if (warnings.length > 0) logger.warn("startup: configuration warnings", { problems: warnings });
   if (errors.length === 0 && warnings.length === 0) logger.info("startup: configuration looks complete");

@@ -1,5 +1,6 @@
 "use client";
 
+import { MonthlyMode, type ActiveHire } from "./monthly-mode";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import useSWR from "swr";
@@ -23,7 +24,7 @@ import { DeleteExcavatorButton } from "./delete-excavator-button";
 import Loading from "../../loading";
 
 type ExcavatorDetail = Plain<NonNullable<Awaited<ReturnType<typeof getExcavatorDetail>>>>;
-type DetailData = { detail: ExcavatorDetail; siteOptions: Plain<Awaited<ReturnType<typeof listSiteOptions>>> };
+type DetailData = { hire: ActiveHire | null; detail: ExcavatorDetail; siteOptions: Plain<Awaited<ReturnType<typeof listSiteOptions>>> };
 
 export default function ExcavatorDetailPage() {
   const searchParams = useSearchParams();
@@ -42,7 +43,8 @@ export default function ExcavatorDetailPage() {
         title={excavator.name}
         backHref="/excavators"
         action={
-          <div className="flex shrink-0 gap-2">
+          <div className="flex flex-wrap gap-2">
+            <MonthlyMode id={id} hire={data.hire} />
             <Button
               size="lg"
               className="h-11"
@@ -75,8 +77,8 @@ export default function ExcavatorDetailPage() {
                 }
               >
                 {serviceStatus.overdue
-                  ? `Service overdue by ${Math.abs(serviceStatus.dueInHours)} hrs`
-                  : `Service due in ${serviceStatus.dueInHours} hrs`}
+                  ? `Basic service overdue by ${Math.abs(serviceStatus.dueInHours)} hrs`
+                  : `Basic service due in ${serviceStatus.dueInHours} hrs`}
               </p>
             </div>
             <StatusBadge status={excavator.status} />

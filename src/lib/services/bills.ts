@@ -36,7 +36,7 @@ const NON_GST_PREFIX = "NG-";
 /** Largest value a NUMERIC(14,2) money column can hold. */
 const MAX_TOTAL = dec("999999999999.99");
 /** How many unbilled work records the "new bill" picker will ever return. */
-const UNBILLED_CAP = 500;
+const UNBILLED_CAP = 1000;
 /** Hard ceiling for the (non-paginated) register export. */
 const EXPORT_CAP = 20_000;
 
@@ -387,7 +387,14 @@ export async function listUnbilledWorkSessions(
     take: UNBILLED_CAP,
     include: {
       excavator: { select: { id: true, name: true, machineNumber: true } },
-      site: { select: { name: true } },
+      site: { select: {
+        name: true, bucketRate: true, breakerRate: true,
+        rateHistory: {
+          where: { businessId },
+          orderBy: [{ effectiveFrom: "desc" }, { createdAt: "desc" }],
+          select: { effectiveFrom: true, bucketRate: true, breakerRate: true },
+        },
+      } },
     },
   });
 }
@@ -459,11 +466,23 @@ export async function createBill(
       return fail("CONFLICT", "One or more selected work records are no longer available to bill");
     }
 
-    const rate = round2(input.ratePerHour);
-    const lines = sessions.map((s) => {
-      const hours = round2(s.totalHours);
-      return { session: s, hours, amount: lineAmount(hours, rate) };
-    });
+    if (!input.sessionPrices && new Set(sessions.map(s => JSON.stringify([s.siteId, s.attachment]))).size > 1) {
+      return fail("CONFLICT", "Reload the bill to enter separate site and tool rates.");
+    }
+    const lines = [];
+    for (const session of sessions) {
+      const price = input.sessionPrices?.[session.id];
+      const recorded = session.attachment?.trim();
+      if (price && recorded && recorded !== price.attachment) {
+        return fail("CONFLICT", "A work record's tool changed. Reload the bill and check the rates.");
+      }
+      const attachment = recorded || price?.attachment || input.attachment;
+      const value = price?.ratePerHour ?? input.ratePerHour;
+      if (!attachment || !value || value < 0.01) return fail("CONFLICT", "Every record needs a tool and rate.");
+      const rate = round2(value);
+      const hours = round2(session.totalHours);
+      lines.push({ session, hours, attachment, rate, amount: lineAmount(hours, rate) });
+    }
     const subtotal = sum(lines.map((l) => l.amount));
     const charges = readCharges(input);
     const diesel = readDiesel(input);
@@ -502,11 +521,11 @@ export async function createBill(
             excavatorId: l.session.excavatorId,
             workSessionId: l.session.id,
             siteName: input.siteName || l.session.site.name,
-            attachment: input.attachment || null,
+            attachment: l.attachment,
             fromDate: l.session.startDate,
             toDate: l.session.endDate ?? l.session.startDate,
             hours: l.hours,
-            ratePerHour: rate,
+            ratePerHour: l.rate,
             amount: l.amount,
           })),
         },

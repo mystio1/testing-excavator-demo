@@ -39,3 +39,13 @@ export const supportClearDataSchema = z.object({
   confirmCode: z.string().max(40),
   reason,
 });
+
+export const recoverySchema = z.object({
+  registeredAt: z.iso.datetime(),
+  businessCode,
+  confirmCode: businessCode,
+  action: z.enum(["delete", "restore"]),
+  reason,
+}).strict().refine(v => v.confirmCode === v.businessCode, { message: "Type the exact business code" });
+
+export type RecoveryInput = z.infer<typeof recoverySchema>;

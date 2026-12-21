@@ -39,7 +39,7 @@ export function QuickFill({
   const retarget = (nextSite: string, nextTool: string) => {
     const before = siteRateFor(siteNamed(site), attachment);
     const after = siteRateFor(siteNamed(nextSite), nextTool);
-    if (after != null && (!rate || Number(rate) === before)) setRate(String(after));
+    if (!rate || Number(rate) === before) setRate(String(after ?? ""));
   };
   const [perDay, setPerDay] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -134,7 +134,7 @@ export function QuickFill({
                 />
               )}
             </Field>
-            <Field label="Tool (optional)" className="col-span-2 @min-[302px]:col-span-1">
+            <Field label="Tool" className="col-span-2 @min-[302px]:col-span-1">
               {(id) => (
                 <NativeSelect
                   id={id}
@@ -145,7 +145,7 @@ export function QuickFill({
                   }}
                   className="h-11 min-w-0"
                 >
-                  <option value="">None</option>
+                  <option value="">Select tool</option>
                   {TOOL_OPTIONS.map((t) => (
                     <option key={t} value={t}>
                       {t}
@@ -189,7 +189,7 @@ export function QuickFill({
           </fieldset>
           <Button
             type="button"
-            onClick={() => setError(onAdd({ machineIds, from, to, hours, rate, site, attachment, perDay }))}
+            onClick={() => setError(!attachment || !(Number(rate) > 0) ? "Choose a tool and enter its rate" : onAdd({ machineIds, from, to, hours, rate, site, attachment, perDay }))}
             className="h-11 w-full sm:ml-auto sm:w-auto"
           >
             <Plus aria-hidden className="size-4" /> Add Rows

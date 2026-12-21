@@ -1,8 +1,9 @@
-import { fail } from "@/lib/api-error";
+import { ApiHttpError, fail } from "@/lib/api-error";
 import { recordAudit } from "@/lib/audit";
 import { db } from "@/lib/db";
 import { SUPPORT_ACTOR } from "@/lib/supportTokens";
-import { lockBusiness } from "@/lib/tx";
+import type { RecoveryInput } from "@/lib/validation/support";
+import { lockBusiness, type Tx } from "@/lib/tx";
 import { normalizeBusinessCode } from "@/lib/utils/businessCode";
 
 /** Context every support mutation records in its audit entry. `supportSessionId`
@@ -37,6 +38,7 @@ export async function listBusinessesForSupport() {
         name: business.name,
         createdAt: business.createdAt,
         frozen: business.frozen,
+        purgeAfter: business.purgeAfter,
         maxOperators: business.maxOperators,
         maxBillsPerDay: business.maxBillsPerDay,
         userCount,
@@ -63,6 +65,7 @@ export async function findImpersonationTarget(businessCode: string) {
   const business = await db.business.findUnique({ where: { code: normalizeBusinessCode(businessCode) } });
   if (!business) return fail("NOT_FOUND", "No business found with that code");
 
+  if (business.purgeAfter) return fail("CONFLICT", "Restore this business first.");
   const owner = await db.user.findFirst({ where: { businessId: business.id, role: "OWNER" }, orderBy: { createdAt: "asc" } });
   if (!owner) return fail("NOT_FOUND", "This business has no admin account to access");
 
@@ -83,7 +86,7 @@ export async function setBusinessFrozen(businessCode: string, frozen: boolean, o
   const updated = await db.$transaction(async (tx) => {
     // Lock, then read the CURRENT state: freeze and unfreeze arriving together must each audit the state
     // they actually changed (the unlocked read above could be stale by the time we write).
-    await lockBusiness(tx, business.id);
+    await lockActiveBusiness(tx, business.id);
     const current = await tx.business.findUniqueOrThrow({ where: { id: business.id }, select: { frozen: true } });
     const row = await tx.business.update({ where: { id: business.id }, data: { frozen } });
     await recordAudit(tx, {
@@ -197,7 +200,7 @@ export async function setBusinessLimits(
   }
 
   const updated = await db.$transaction(async (tx) => {
-    await lockBusiness(tx, business.id);
+    await lockActiveBusiness(tx, business.id);
     const current = await tx.business.findUniqueOrThrow({ where: { id: business.id }, select: { maxOperators: true, maxBillsPerDay: true } });
     const row = await tx.business.update({ where: { id: business.id }, data: { maxOperators, maxBillsPerDay } });
     await recordAudit(tx, {
@@ -254,6 +257,7 @@ export async function clearBusinessData(businessCode: string, opts?: SupportOpts
 
   const counts = await db.$transaction(
     async (tx) => {
+      await lockActiveBusiness(tx, businessId);
       const bills = await tx.bill.deleteMany({ where: { businessId } }); // cascades BillItem, Payment
       const workSessions = await tx.workSession.deleteMany({ where: { businessId } }); // cascades DailyWorkLog
       const serviceRecords = await tx.serviceRecord.deleteMany({ where: { businessId } }); // cascades ServiceRecordItem
@@ -298,4 +302,40 @@ export async function clearBusinessData(businessCode: string, opts?: SupportOpts
   );
 
   return { business, counts } as const;
+}
+
+async function lockActiveBusiness(tx: Tx, businessId: string) {
+  await lockBusiness(tx, businessId);
+  const current = await tx.business.findUnique({ where: { id: businessId }, select: { purgeAfter: true } });
+  if (!current || current.purgeAfter) throw new ApiHttpError("CONFLICT", "Business unavailable. Refresh the support directory.");
+}
+
+export const recoveryMs = 15 * 24 * 60 * 60 * 1000;
+
+export async function changeRecovery(input: RecoveryInput, supportSessionId: string) {
+  const { businessCode, confirmCode, action, reason } = input;
+  const target = await db.business.findUnique({ where: { code: businessCode }, select: { id: true } });
+  if (!target) throw new ApiHttpError("NOT_FOUND", "Business not found");
+  const businessId = target.id;
+  return db.$transaction(async tx => {
+    await lockBusiness(tx, businessId);
+    const business = await tx.business.findUnique({ where: { id: businessId } });
+    if (!business || business.createdAt.toISOString() !== input.registeredAt || business.code !== businessCode || business.code !== confirmCode) {
+      throw new ApiHttpError("CONFLICT", "Business code changed or incorrect. Refresh the directory.");
+    }
+    const now = Date.now();
+    if (action === "delete" ? !!business.purgeAfter : !business.purgeAfter || business.purgeAfter.getTime() <= now) {
+      throw new ApiHttpError("CONFLICT", "This action is no longer available. Refresh the directory.");
+    }
+    const data = action === "delete"
+      ? { frozen: true, frozenBeforeDeletion: business.frozen, purgeAfter: new Date(now + recoveryMs) }
+      : { frozen: business.frozenBeforeDeletion ?? true, frozenBeforeDeletion: null, purgeAfter: null };
+    await tx.business.update({ where: { id: businessId }, data });
+    await recordAudit(tx, {
+      businessId, actor: SUPPORT_ACTOR, entityType: "Business", entityId: businessId,
+      action: action === "delete" ? "support.scheduleDeletion" : "support.restore",
+      reason, details: { supportSessionId }, after: data,
+    });
+    return { purgeAfter: data.purgeAfter };
+  });
 }

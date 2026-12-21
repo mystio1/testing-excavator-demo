@@ -15,9 +15,12 @@ import { formatDate } from "@/lib/utils/dates";
 import { formatHours } from "@/lib/utils/hours";
 import { formatCurrency } from "@/lib/utils/currency";
 import { Card, CardContent } from "@/components/ui/card";
+import { BasicServiceDialog } from "./basic-service-dialog";
 import { AddServiceDialog } from "./add-service-dialog";
 
 type ServiceStatus = {
+  interval: number;
+  lastBasicReading: number | null;
   nextDueHour: number;
   dueInHours: number;
   overdue: boolean;
@@ -50,7 +53,7 @@ export function ServiceTab({
 
   const { catalogGroups, previousSummary, history, replacements } = data;
   const flatCatalog = catalogGroups.flatMap((g) => g.components.map((c) => ({ id: c.id, name: c.name, category: c.category })));
-  const lastService = history[0] ?? null;
+
 
   return (
     <div className="flex flex-col gap-4">
@@ -62,11 +65,11 @@ export function ServiceTab({
               <p className="font-bold">{formatHours(currentHourMeter)}</p>
             </div>
             <div>
-              <p className="text-muted-foreground">Last Service</p>
-              <p className="font-bold">{lastService ? formatHours(lastService.hourMeterAtService) : "—"}</p>
+              <p className="text-muted-foreground">Last Basic Service</p>
+              <p className="font-bold">{serviceStatus.lastBasicReading != null ? formatHours(serviceStatus.lastBasicReading) : "—"}</p>
             </div>
             <div>
-              <p className="text-muted-foreground">Next Service</p>
+              <p className="text-muted-foreground">Next Basic Service</p>
               <p className="font-bold">{formatHours(serviceStatus.nextDueHour)}</p>
             </div>
             <div>
@@ -87,6 +90,11 @@ export function ServiceTab({
             </div>
           </div>
 
+          <p className="text-sm text-muted-foreground">
+            Basic service every {formatHours(serviceStatus.interval)}. Change the interval in Edit.
+            {serviceStatus.lastBasicReading == null && " Using the starting meter until the first confirmed basic service."}
+          </p>
+          <BasicServiceDialog id={excavatorId} meter={currentHourMeter} interval={serviceStatus.interval} />
           <AddServiceDialog
             excavatorId={excavatorId}
             currentHourMeter={currentHourMeter}
@@ -156,6 +164,8 @@ export function ServiceTab({
                 <details>
                   <summary className="flex cursor-pointer items-center justify-between text-sm">
                     <span className="font-semibold">
+                      <span className="block">{record.serviceType === "BASIC_INTERVAL" ? "Basic Interval Service"
+                        : record.serviceType === "GENERAL" ? "General Maintenance / Part Replacement" : record.serviceType || "Earlier maintenance"}</span>
                       {formatDate(record.serviceDate)} — {formatHours(record.hourMeterAtService)}
                     </span>
                     <span className="font-semibold">{formatCurrency(record.cost)}</span>

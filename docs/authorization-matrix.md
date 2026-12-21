@@ -40,11 +40,13 @@ fails if this file is stale. Do not edit by hand.
 | `/api/bills/[id]` | GET | business owner | session.businessId |  |  |  |  |
 | `/api/bills/[id]` | PATCH | business owner | session.businessId |  |  | yes |  |
 | `/api/bills/[id]` | DELETE | business owner | session.businessId |  |  | yes |  |
+| `/api/bills/direct/hours` | GET | business owner | session.businessId |  |  |  |  |
 | `/api/bills/direct` | POST | business owner | session.businessId |  | yes |  |  |
 | `/api/bills/export` | GET | business owner | session.businessId | yes |  |  |  |
 | `/api/bills/new/direct` | GET | business owner | session.businessId |  |  |  |  |
 | `/api/bills/new` | GET | business owner | session.businessId |  |  |  |  |
 | `/api/bills/new/summary` | GET | business owner | session.businessId |  |  |  |  |
+| `/api/bills/preview-context` | GET | business owner | session.businessId |  |  |  |  |
 | `/api/bills` | POST | business owner | session.businessId |  | yes |  |  |
 | `/api/bills` | GET | business owner | session.businessId |  |  |  | yes |
 | `/api/bills/summary` | POST | business owner | session.businessId |  | yes | yes |  |
@@ -72,9 +74,13 @@ fails if this file is stale. Do not edit by hand.
 | `/api/excavators/[id]/start-work` | POST | business owner | session.businessId |  |  |  |  |
 | `/api/excavators/[id]/stop-work` | POST | business owner | session.businessId |  |  | yes |  |
 | `/api/excavators/[id]/work-history` | GET | business owner | session.businessId |  |  |  | yes |
+| `/api/excavators/performance` | GET | business owner | session.businessId |  |  |  |  |
 | `/api/excavators/reorder` | PUT | business owner | session.businessId |  |  |  |  |
 | `/api/excavators` | GET | business owner | session.businessId |  |  |  |  |
 | `/api/excavators` | POST | business owner | session.businessId |  |  |  |  |
+| `/api/expenses/[id]` | DELETE | business owner | session.businessId |  |  |  |  |
+| `/api/expenses` | GET | business owner | session.businessId |  |  |  |  |
+| `/api/expenses` | POST | business owner | session.businessId |  |  |  |  |
 | `/api/health/ready` | GET | public — Readiness probe, reports ok/failed only, no secrets. | - |  |  |  |  |
 | `/api/health` | GET | public — Liveness probe, no data, no database. | - |  |  |  |  |
 | `/api/layout` | GET | business owner | session.businessId |  |  |  |  |
@@ -116,7 +122,10 @@ fails if this file is stale. Do not edit by hand.
 | `/api/settings/bank-accounts/[id]` | PATCH | business owner | session.businessId |  |  |  |  |
 | `/api/settings/bank-accounts/[id]` | DELETE | business owner | session.businessId |  |  |  |  |
 | `/api/settings/bank-accounts` | POST | business owner | session.businessId |  |  |  |  |
+| `/api/settings/bill-template` | GET | business owner | session.businessId |  |  |  |  |
+| `/api/settings/bill-template` | PATCH | business owner | session.businessId |  |  |  |  |
 | `/api/settings/business-code/regenerate` | POST | business owner | session.businessId |  |  |  |  |
+| `/api/settings/diesel-price` | PATCH | business owner | session.businessId |  |  |  |  |
 | `/api/settings/letterhead` | PATCH | business owner | session.businessId |  |  |  |  |
 | `/api/settings/operator-language` | PATCH | business owner | session.businessId |  |  |  |  |
 | `/api/settings/profile` | PATCH | business owner | session.businessId |  |  |  |  |
@@ -133,6 +142,7 @@ fails if this file is stale. Do not edit by hand.
 | `/api/sites` | GET | business owner | session.businessId |  |  |  |  |
 | `/api/sites` | POST | business owner | session.businessId |  |  |  |  |
 | `/api/support/businesses` | GET | support token | businessCode (support only) |  |  |  |  |
+| `/api/support/businesses` | POST | support token | businessCode (support only) |  |  |  |  |
 | `/api/support/clear-data` | POST | support token | businessCode (support only) |  |  |  |  |
 | `/api/support/freeze` | POST | support token | businessCode (support only) |  |  |  |  |
 | `/api/support/impersonate` | POST | support token | businessCode (support only) | yes |  |  |  |
@@ -144,4 +154,4 @@ fails if this file is stale. Do not edit by hand.
 | `/api/work-sessions/[id]` | PATCH | business owner | session.businessId |  |  | yes |  |
 | `/api/work-sessions/[id]` | DELETE | business owner | session.businessId |  |  | yes |  |
 
-**129** route/method pairs: **115** authenticated, **14** public (each justified above).
+**139** route/method pairs: **125** authenticated, **14** public (each justified above).

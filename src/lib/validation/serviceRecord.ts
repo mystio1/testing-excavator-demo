@@ -54,3 +54,15 @@ export const createServiceRecordSchema = z.object({
 });
 
 export type CreateServiceRecordInput = z.infer<typeof createServiceRecordSchema>;
+
+export const completionSchema = z.object({
+  completeBasic: z.literal(true),
+  engineOilAndFilter: z.literal(true),
+  fuelFilters: z.literal(true),
+  airFilter: z.boolean(),
+  wearParts: z.boolean(),
+  cost: z.number().min(0).max(99_999_999).multipleOf(0.01),
+  notes: z.string().trim().max(1000).optional(),
+  expectedMeter: z.number().nonnegative(),
+}).strict();
+export type Completion = z.infer<typeof completionSchema>;

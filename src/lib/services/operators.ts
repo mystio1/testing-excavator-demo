@@ -498,7 +498,7 @@ const ALREADY_REGISTERED = "This mobile number is already registered — log in 
  */
 export async function requestOperatorJoin(businessCode: string, name: string, mobile: string, pin: string) {
   const business = await db.business.findUnique({
-    where: { code: normalizeBusinessCode(businessCode) },
+    where: { code: normalizeBusinessCode(businessCode), purgeAfter: null },
     select: { id: true },
   });
   if (!business) return fail("NOT_FOUND", "Invalid business code — check with your admin.");

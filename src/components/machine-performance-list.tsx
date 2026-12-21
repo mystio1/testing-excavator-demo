@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { MissingRateAlert } from "./missing-rate-alert";
 import Link from "next/link";
 import useSWR from "swr";
-import { AlertTriangle, ChevronDown, ClipboardList } from "lucide-react";
+import { ExcavatorLogo } from "@/components/excavator-logo";
+import { Fuel, Info, ChevronDown, ClipboardList } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatusBadge } from "@/components/status-badge";
 import { swrFetcher } from "@/lib/api-client";
@@ -38,7 +40,7 @@ function bucketLabel(b: EarningsBucket, period: EarningsPeriod) {
   return em === m ? `${d}–${ed} ${MONTHS[m - 1]}` : `${d} ${MONTHS[m - 1]} – ${ed} ${MONTHS[em - 1]}`;
 }
 
-export function MachinePerformanceList() {
+export function MachinePerformanceList({ diesel = false }: { diesel?: boolean } = {}) {
   const [period, setPeriod] = useState<EarningsPeriod>("month");
   // null = the newest (current) period of whichever view is selected
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -68,7 +70,7 @@ export function MachinePerformanceList() {
           <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary-text">
             <ClipboardList className="size-4" />
           </span>
-          Machine Performance
+          {diesel ? "Fleet diesel summary" : "Machine Performance"}
         </CardTitle>
 
         <div role="tablist" aria-label="Timeline" className="grid grid-cols-4 gap-1 rounded-lg bg-muted p-1">
@@ -85,7 +87,7 @@ export function MachinePerformanceList() {
               }}
               className={cn(
                 "rounded-md px-2 py-1.5 text-sm font-semibold transition-colors",
-                period === p.value ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                period === p.value ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
               )}
             >
               {p.label}
@@ -120,25 +122,49 @@ export function MachinePerformanceList() {
         {error && !data && <p className="text-sm text-destructive">Could not load machine performance.</p>}
         {!data && !error && <p className="text-sm text-muted-foreground">Loading…</p>}
 
-        {missing.length > 0 && (
-          <div role="alert" className="mb-2 flex gap-2.5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
-            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-            <div className="flex flex-col gap-1">
-              <p className="font-semibold">Site rate not set — this work is counted as ₹0</p>
-              <p>Update the rate for these sites so machine revenue is shown correctly:</p>
-              <ul className="flex flex-col gap-0.5">
-                {missing.map((s) => (
-                  <li key={s.id}>
-                    <Link href={`/site-analysis/detail?id=${encodeURIComponent(s.id)}`} className="font-semibold underline">
-                      {s.name}
-                    </Link>{" "}
-                    — {s.missing.join(" & ")} rate missing ({formatHours(s.hours)})
-                  </li>
-                ))}
-              </ul>
-            </div>
+        {diesel ? (
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {selected && machines.map(m => {
+              const f = m.series[selectedIndex]?.fuel;
+              if (!f) return null;
+              const fmt = (v: number | null, unit: string) => v == null ? "Not yet" : v.toLocaleString("en-IN", { maximumFractionDigits: 2 }) + " " + unit;
+              const stats = [
+                ["Total Diesel", fmt(f.litres, "L")],
+                ["Total Work", fmt(f.hours, "hrs")],
+                ["Average / Day", fmt(f.daily, "L")],
+                ["Simple Avg (Diesel ÷ Hrs)", fmt(f.litresPerHour, "L/hr")],
+                ["Hours per Litre", fmt(f.hoursPerLitre, "hrs/L")],
+                ["Exact Avg (Burned)", fmt(f.exact, "L/hr")],
+              ];
+              return <article key={m.id} className="min-w-0 overflow-hidden rounded-2xl border bg-background shadow-sm">
+                <div className="flex items-center gap-3 bg-primary/10 p-4">
+                  <span className="grid size-10 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground"><ExcavatorLogo className="size-5" /></span>
+                  <div className="min-w-0 flex-1">
+                    <Link className="block truncate font-bold hover:underline" href={"/excavators/detail?id=" + encodeURIComponent(m.id)}>{m.name}</Link>
+                    <p className="truncate text-xs text-muted-foreground">SN: {m.machineNumber || "—"}</p>
+                  </div>
+                  <StatusBadge status={m.status} />
+                </div>
+                <div className="m-2 rounded-xl border bg-card p-3">
+                  <h3 className="flex items-center gap-2 border-b pb-2 font-semibold"><Fuel className="size-5 text-primary-text" />Diesel Summary</h3>
+                  <dl className="mt-1 divide-y text-sm">
+                    {stats.map(([label, value], i) => <div key={label} className={cn("flex justify-between gap-2 py-2",
+                      i === 3 && "-mx-2 rounded-lg bg-primary/15 px-2 font-semibold text-primary-text")}>
+                      <dt>{label}</dt><dd className="text-right font-semibold tabular-nums">{value}</dd>
+                    </div>)}
+                  </dl>
+                </div>
+                <p className="m-2 flex gap-2 rounded-xl border bg-card p-3 text-xs leading-relaxed text-muted-foreground">
+                  <Info className="size-4 shrink-0 text-primary-text" />
+                  {f.litresPerHour == null ? "Record diesel and work hours to see the simple average." :
+                    `Simple average: ${stats[3][1]} (${stats[0][1]} ÷ ${stats[1][1]}). Actual use varies with idle time, load and site conditions.`}
+                </p>
+              </article>;
+            })}
+            {selected && !machines.length && <p>No machines yet.</p>}
           </div>
-        )}
+        ) : <>
+        <MissingRateAlert sites={missing} />
 
         {selected && (
           <div className="flex items-end justify-between gap-3 border-b pb-3">
@@ -215,6 +241,7 @@ export function MachinePerformanceList() {
               </div>
             );
           })}
+        </>}
       </CardContent>
     </Card>
   );

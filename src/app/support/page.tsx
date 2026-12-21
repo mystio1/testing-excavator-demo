@@ -43,6 +43,7 @@ type Business = {
   name: string;
   createdAt: string;
   frozen: boolean;
+  purgeAfter: string | null;
   maxOperators: number | null;
   maxBillsPerDay: number | null;
   userCount: number;
@@ -178,15 +179,18 @@ function BusinessDirectory({
   onExpired: () => void;
 }) {
   const [businesses, setBusinesses] = useState<Business[] | null>(null);
+  const [notices, setNotices] = useState<{ code: string; completedAt: string }[]>([]);
   const [loadError, setLoadError] = useState("");
   const [search, setSearch] = useState("");
 
   async function load() {
     try {
-      const { businesses } = await apiFetch<{ businesses: Business[] }>("/api/support/businesses", {
+      const { businesses, notices } = await apiFetch<{ businesses: Business[]; notices?: { code: string; completedAt: string }[] }>("/api/support/businesses", {
         headers: { Authorization: `Bearer ${token}` },
       });
       setBusinesses(businesses);
+      setNotices(notices ?? []);
+      setLoadError("");
     } catch (err) {
       // An expired/invalid token looks the same as any other failure here —
       // bounce back to the password screen rather than showing a list that
@@ -202,6 +206,8 @@ function BusinessDirectory({
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- fires an async fetch; any setState happens after it resolves, not synchronously during this effect
     load();
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, 60_000);
+    return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
@@ -232,6 +238,14 @@ function BusinessDirectory({
           </CardContent>
         </Card>
 
+        {notices.length > 0 && (
+          <div role="status" className="max-h-40 overflow-auto rounded-xl border bg-card p-4 text-sm">
+            <strong>Permanent deletion notifications</strong>
+            {notices.map(n => <p key={n.code + n.completedAt}>
+              Business {n.code} permanently deleted after 15 days · {new Date(n.completedAt).toLocaleString()}
+            </p>)}
+          </div>
+        )}
         {loadError && <p role="alert" className="text-sm font-medium text-destructive">{loadError}</p>}
 
         <div className="relative">
@@ -310,10 +324,17 @@ function BusinessRow({ business, token, onChanged }: { business: Business; token
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {business.purgeAfter ? (
+            <p className="text-sm font-medium text-destructive">
+              Deleted · Recovery ends {new Date(business.purgeAfter).toLocaleString()}. Permanent deletion follows automatically.
+            </p>
+          ) : <>
           <ManageLimitsDialog business={business} token={token} onChanged={onChanged} />
           <FreezeDialog business={business} token={token} onChanged={onChanged} />
           <AccessAdminDialog business={business} token={token} disabled={business.userCount === 0} />
           <ClearDataDialog business={business} token={token} onChanged={onChanged} />
+          </>}
+          <RecoveryDialog key={business.purgeAfter ?? "active"} business={business} token={token} onChanged={onChanged} />
         </div>
       </CardContent>
     </Card>
@@ -661,4 +682,57 @@ function ClearDataDialog({ business, token, onChanged }: { business: Business; t
       </DialogContent>
     </Dialog>
   );
+}
+
+function RecoveryDialog({ business, token, onChanged }: { business: Business; token: string; onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [confirmCode, setCode] = useState("");
+  const [reason, setReason] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const restoring = !!business.purgeAfter;
+  const action = restoring ? "restore" : "delete";
+  async function confirm() {
+    if (pending || confirmCode !== business.code || !reasonOk(reason)) return;
+    setPending(true);
+    setError("");
+    try {
+      await apiFetch("/api/support/businesses", {
+        method: "POST", headers: { Authorization: "Bearer " + token },
+        body: JSON.stringify({ registeredAt: business.createdAt, businessCode: business.code, action, confirmCode, reason }),
+      });
+      setOpen(false);
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update this business.");
+    } finally {
+      setPending(false);
+    }
+  }
+  return <Dialog open={open} onOpenChange={v => {
+    if (pending) return;
+    setCode(""); setReason(""); setError(""); setOpen(v);
+  }}>
+    <DialogTrigger render={<Button size="sm" variant={restoring ? "default" : "destructive"} />}>
+      {restoring ? "Restore business" : "Delete business"}
+    </DialogTrigger>
+    <DialogContent>
+      <DialogHeader><DialogTitle>{restoring ? "Restore" : "Delete"} {business.name}?</DialogTitle></DialogHeader>
+      <p className="text-sm">{restoring
+        ? "Restore all data and the previous account access status."
+        : "Access stops immediately. Support can restore all data for 15 days. After that, all business records are permanently deleted and a notification appears here."}</p>
+      <ReasonField id={"recovery-" + business.id} value={reason} onChange={setReason} disabled={pending} />
+      <label className="text-sm">Type <strong>{business.code}</strong> to confirm
+        <Input autoComplete="off" value={confirmCode} onChange={e => setCode(e.target.value)} disabled={pending} />
+      </label>
+      {error && <p role="alert" className="text-destructive">{error}</p>}
+      <DialogFooter>
+        <Button variant="outline" disabled={pending} onClick={() => setOpen(false)}>Cancel</Button>
+        <Button variant={restoring ? "default" : "destructive"} onClick={confirm}
+          disabled={pending || confirmCode !== business.code || !reasonOk(reason)}>
+          {pending ? "Saving..." : restoring ? "Confirm restore" : "Confirm deletion"}
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>;
 }

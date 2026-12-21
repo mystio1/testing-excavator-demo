@@ -88,7 +88,7 @@ export function AddExcavatorForm({ defaultServiceIntervalHrs }: { defaultService
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="serviceIntervalHrs" className="text-base">
-              Service Every (Hours)
+              Basic Service Interval (Hours)
             </Label>
             <Input
               id="serviceIntervalHrs"

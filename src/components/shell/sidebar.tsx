@@ -51,7 +51,7 @@ export function Sidebar({ businessName }: { businessName: string }) {
       </div>
 
       {!collapsed && (
-        <div className="truncate border-b border-sidebar-border px-4 py-2.5 text-sm font-medium text-muted-foreground">
+        <div className="shrink-0 break-words border-b border-sidebar-border px-4 py-2.5 text-sm font-medium text-muted-foreground">
           {businessName}
         </div>
       )}

@@ -1,8 +1,9 @@
+import { hiresFor, hireTotal } from "./monthly";
 import { db } from "@/lib/db";
 import { dec, round2, sum, toNumber } from "@/lib/money";
 import { billTotalsByCustomer } from "@/lib/services/financials";
-import { getSiteTotals } from "@/lib/services/siteAnalysis";
-import { computeServiceStatus } from "@/lib/services/serviceStatus";
+import { getDieselLitresByMachine, getSiteTotals, getWorkTotals } from "@/lib/services/siteAnalysis";
+import { computeServiceStatus, latestBasic } from "@/lib/services/serviceStatus";
 import { getSalaryBreakdownForMonth, getTotalSalaryDue } from "@/lib/services/salary";
 import { currentMonthRange } from "@/lib/utils/dates";
 
@@ -10,6 +11,39 @@ const TREND_MONTHS = 6;
 
 /** Registration number is optional — omit the parenthetical entirely
  * rather than printing "(null)" in an alert message. */
+/**
+ * The dashboard's reporting window (the date filter at the top of the screen). Inclusive at both
+ * ends: `from` is the first day's 00:00, `to` the last day's 23:59:59.999 — in UTC, which is how
+ * every work / bill / payment date is stored (the UTC midnight of the chosen day).
+ * Omitted = the current calendar month, which is what every figure meant before the filter.
+ */
+export type DashboardRange = { from: Date; to: Date };
+
+const DAY = 86_400_000;
+
+/** yyyy-MM-dd strings -> an inclusive UTC range. */
+export function dashboardRangeFromDays(from: string, to: string): DashboardRange {
+  return { from: new Date(`${from}T00:00:00.000Z`), to: new Date(`${to}T23:59:59.999Z`) };
+}
+
+function resolveRange(range?: DashboardRange): DashboardRange {
+  if (range) return range;
+  const { start, end } = currentMonthRange();
+  return { from: start, to: end };
+}
+
+/** The window of the same length immediately before `r` ("vs previous period"). */
+function previousRange(r: DashboardRange): DashboardRange {
+  const length = r.to.getTime() - r.from.getTime();
+  const to = new Date(r.from.getTime() - 1);
+  return { from: new Date(to.getTime() - length), to };
+}
+
+/** Whole days in the range (a 1-30 Nov window is 30). */
+export function rangeDays(r: DashboardRange) {
+  return Math.max(1, Math.round((r.to.getTime() - r.from.getTime() + 1) / DAY));
+}
+
 function machineLabel(name: string, machineNumber: string | null) {
   return machineNumber ? `${name} (${machineNumber})` : name;
 }
@@ -119,7 +153,7 @@ export async function getAlerts(businessId: string) {
           currentHourMeter: true,
           startingHourMeter: true,
           serviceIntervalHrs: true,
-          serviceRecords: { orderBy: { serviceDate: "desc" }, take: 1, select: { hourMeterAtService: true, nextServiceDueHour: true } },
+          serviceRecords: latestBasic,
         },
       }),
       db.dailyWorkLog.count({ where: { status: "PENDING", workSession: { businessId } } }),
@@ -169,20 +203,19 @@ export async function getAlerts(businessId: string) {
       serviceIntervalHrs: excavator.serviceIntervalHrs,
       businessDefaultIntervalHrs: business.defaultServiceIntervalHrs,
       lastServiceHourMeter: lastService?.hourMeterAtService,
-      lastServiceNextDueHour: lastService?.nextServiceDueHour,
       dueSoonThresholdHrs: business.maintenanceAlertThresholdHrs,
     });
     const href = `/excavators/detail?id=${excavator.id}`;
     if (serviceStatus.overdue) {
       alerts.push({
         level: "danger",
-        message: `${machineLabel(excavator.name, excavator.machineNumber)} service is overdue by ${Math.abs(serviceStatus.dueInHours)} hrs`,
+        message: `${machineLabel(excavator.name, excavator.machineNumber)} basic service is overdue by ${Math.abs(serviceStatus.dueInHours)} hrs`,
         href,
       });
     } else if (serviceStatus.dueSoon) {
       alerts.push({
         level: "warning",
-        message: `${machineLabel(excavator.name, excavator.machineNumber)} service due in ${serviceStatus.dueInHours} hrs`,
+        message: `${machineLabel(excavator.name, excavator.machineNumber)} basic service due in ${serviceStatus.dueInHours} hrs`,
         href,
       });
     }
@@ -196,8 +229,8 @@ export async function getAlerts(businessId: string) {
 /** Backs the "Hours This Month" card's View Detail dialog — per-machine
  * breakdown of hours worked and which attachment(s) were reported in use,
  * for whichever WorkSessions overlap the current month. */
-export async function getMachineHoursDetail(businessId: string) {
-  const { start, end } = currentMonthRange();
+export async function getMachineHoursDetail(businessId: string, range?: DashboardRange) {
+  const { from: start, to: end } = resolveRange(range);
   const excavators = await db.excavator.findMany({
     where: { businessId, isArchived: false },
     select: {
@@ -302,6 +335,7 @@ export async function getMonthlyHoursTrend(businessId: string) {
 
 export async function getMonthlyRevenueTrend(businessId: string) {
   const months = getTrendMonths();
+  const hires = await hiresFor(businessId);
   const rangeStart = new Date(months[0].year, months[0].month, 1);
   const bills = await db.bill.findMany({
     where: { businessId, billDate: { gte: rangeStart } },
@@ -314,7 +348,8 @@ export async function getMonthlyRevenueTrend(businessId: string) {
         .filter((b) => b.billDate.getFullYear() === year && b.billDate.getMonth() === month)
         .map((b) => b.totalAmount),
     );
-    return { month: label, revenue: round2(revenue).toNumber() };
+    const rental = hireTotal(hires, new Date(Date.UTC(year, month, 1)), new Date(Date.UTC(year, month + 1, 0)));
+    return { month: label, revenue: round2(revenue.plus(rental)).toNumber() };
   });
 }
 
@@ -351,10 +386,18 @@ function percentChange(current: number, previous: number): number | null {
   return Math.round(((current - previous) / previous) * 1000) / 10;
 }
 
-export async function getDashboardSummary(businessId: string) {
-  const { start, end } = currentMonthRange();
-  const lastMonthEnd = new Date(start.getTime() - 1);
-  const lastMonthStart = new Date(lastMonthEnd.getFullYear(), lastMonthEnd.getMonth(), 1);
+export async function getDashboardSummary(businessId: string, range?: DashboardRange) {
+  // "This month" / "last month" when no range is given (older apps); otherwise the chosen
+  // window and the window of the same length right before it, for the trend badges.
+  const { from: start, to: end } = resolveRange(range);
+  let lastMonthStart: Date;
+  let lastMonthEnd: Date;
+  if (range) {
+    ({ from: lastMonthStart, to: lastMonthEnd } = previousRange(range));
+  } else {
+    lastMonthEnd = new Date(start.getTime() - 1);
+    lastMonthStart = new Date(lastMonthEnd.getFullYear(), lastMonthEnd.getMonth(), 1);
+  }
 
   const [
     business,
@@ -373,6 +416,7 @@ export async function getDashboardSummary(businessId: string) {
     operatorSalaryDue,
     componentAlerts,
     siteTotals,
+    receivedInRangeAgg,
   ] = await Promise.all([
     db.business.findUniqueOrThrow({
       where: { id: businessId },
@@ -381,7 +425,7 @@ export async function getDashboardSummary(businessId: string) {
     db.excavator.findMany({
       where: { businessId, isArchived: false },
       include: {
-        serviceRecords: { orderBy: { serviceDate: "desc" }, take: 1 },
+        serviceRecords: latestBasic,
       },
     }),
     // Sums the actual work-session hours (not just DailyWorkLog rows) so a
@@ -427,11 +471,19 @@ export async function getDashboardSummary(businessId: string) {
     getComponentMaintenanceAlerts(businessId),
     // Site Analysis totals come from the Site Analysis service itself (no separate formulas here).
     getSiteTotals(businessId),
+    // Money collected inside the window (the all-time figure above stays the one Pending uses).
+    db.payment.aggregate({
+      where: { businessId, date: { gte: start, lte: end } },
+      _sum: { amount: true },
+    }),
   ]);
 
-  const revenueThisMonth = round2(revenueAgg._sum.totalAmount).toNumber();
-  const revenueLastMonth = round2(revenueLastMonthAgg._sum.totalAmount).toNumber();
+  const hires = await hiresFor(businessId);
+  const rentalAllTime = hireTotal(hires, new Date("1900-01-01"), new Date("9999-12-31"));
+  const revenueThisMonth = round2(dec(revenueAgg._sum.totalAmount).plus(hireTotal(hires, start, end))).toNumber();
+  const revenueLastMonth = round2(dec(revenueLastMonthAgg._sum.totalAmount).plus(hireTotal(hires, lastMonthStart, lastMonthEnd))).toNumber();
   const amountReceived = round2(receivedAgg._sum.amount).toNumber();
+  const amountReceivedInRange = round2(receivedInRangeAgg._sum.amount).toNumber();
   const pendingPayments = round2(dec(pendingBillsAgg._sum.totalAmount).minus(dec(pendingBillsAgg._sum.paidAmount))).toNumber();
 
   /**
@@ -447,7 +499,7 @@ export async function getDashboardSummary(businessId: string) {
    * engine), and `unbilledRevenue` adds the rest exactly once.
    */
   const billedAllTime = round2(allTimeAgg._sum.totalAmount).toNumber();
-  const totalRevenueAllTime = round2(dec(billedAllTime).plus(dec(siteTotals.unbilledRevenue))).toNumber();
+  const totalRevenueAllTime = round2(dec(billedAllTime).plus(dec(siteTotals.unbilledRevenue)).plus(rentalAllTime)).toNumber();
   /** Of that total, what has not been collected — the figure Site Analysis
    * calls Pending, over the whole business. */
   const pendingAmount = round2(dec(totalRevenueAllTime).minus(dec(amountReceived))).toNumber();
@@ -462,7 +514,6 @@ export async function getDashboardSummary(businessId: string) {
       serviceIntervalHrs: excavator.serviceIntervalHrs,
       businessDefaultIntervalHrs: business.defaultServiceIntervalHrs,
       lastServiceHourMeter: lastService?.hourMeterAtService,
-      lastServiceNextDueHour: lastService?.nextServiceDueHour,
       dueSoonThresholdHrs: business.maintenanceAlertThresholdHrs,
     });
 
@@ -479,6 +530,10 @@ export async function getDashboardSummary(businessId: string) {
     revenueThisMonth,
     revenueTrendPct,
     amountReceived,
+    /** Payments dated inside the selected window. `revenueThisMonth` / `hoursThisMonth` (and
+     * their trends) are likewise for the selected window when one is given — the names are kept
+     * so older installs keep working. */
+    amountReceivedInRange,
     pendingPayments,
     pendingBillsCount: pendingBillsAgg._count,
     totalCustomers,
@@ -494,7 +549,7 @@ export async function getDashboardSummary(businessId: string) {
     /** The two parts of it, so a screen that wants only invoiced money (or
      * only the unbilled part) does not have to re-derive either. */
     billedRevenueAllTime: billedAllTime,
-    unbilledRevenueAllTime: siteTotals.unbilledRevenue,
+    unbilledRevenueAllTime: round2(dec(siteTotals.unbilledRevenue).plus(rentalAllTime)).toNumber(),
     pendingAmount,
     totalBillsCount: allTimeAgg._count,
     upcomingServices: excavatorsWithStatus.filter((e) => e.serviceStatus.dueSoon).length,
@@ -529,13 +584,13 @@ export async function getDashboardSummary(businessId: string) {
     if (serviceStatus.overdue) {
       alerts.push({
         level: "danger",
-        message: `${machineLabel(excavator.name, excavator.machineNumber)} service is overdue by ${Math.abs(serviceStatus.dueInHours)} hrs`,
+        message: `${machineLabel(excavator.name, excavator.machineNumber)} basic service is overdue by ${Math.abs(serviceStatus.dueInHours)} hrs`,
         href,
       });
     } else if (serviceStatus.dueSoon) {
       alerts.push({
         level: "warning",
-        message: `${machineLabel(excavator.name, excavator.machineNumber)} service due in ${serviceStatus.dueInHours} hrs`,
+        message: `${machineLabel(excavator.name, excavator.machineNumber)} basic service due in ${serviceStatus.dueInHours} hrs`,
         href,
       });
     }
@@ -688,10 +743,11 @@ export type PaymentCollectionCustomer = { id: string; name: string; billed: numb
  * something, plus the totals for a stacked collected/pending progress bar
  * and the actual customer breakdown per bucket (shown on the dashboard only
  * once a bucket is tapped — see PaymentCollectionStatus). */
-export async function getPaymentCollectionStatus(businessId: string) {
+export async function getPaymentCollectionStatus(businessId: string, range?: DashboardRange) {
   // Per-customer billed/paid totals summed by the database (exact NUMERIC),
   // then one lookup for the names — no bill row ever loaded into memory.
-  const perCustomer = await billTotalsByCustomer(businessId);
+  // With a range: only bills dated inside it.
+  const perCustomer = range ? await billTotalsByCustomerInRange(businessId, range) : await billTotalsByCustomer(businessId);
   const customers = perCustomer.length
     ? await db.customer.findMany({
         where: { businessId, id: { in: perCustomer.map((c) => c.customerId) } },
@@ -745,6 +801,15 @@ export async function getPaymentCollectionStatus(businessId: string) {
   };
 }
 
+/** billTotalsByCustomer, limited to bills dated inside the range. */
+function billTotalsByCustomerInRange(businessId: string, range: DashboardRange) {
+  return db.bill.groupBy({
+    by: ["customerId"],
+    where: { businessId, billDate: { gte: range.from, lte: range.to } },
+    _sum: { totalAmount: true, paidAmount: true },
+  });
+}
+
 const OVERDUE_GRACE_DAYS = 15;
 const DAY_MS = 86400000;
 
@@ -785,8 +850,8 @@ export async function getOverduePayments(businessId: string, limit = 5) {
 
 /** "Top Customers": ranked by all-time revenue, with how much of that is
  * still outstanding. */
-export async function getTopCustomersByRevenue(businessId: string, limit = 5) {
-  const perCustomer = await billTotalsByCustomer(businessId);
+export async function getTopCustomersByRevenue(businessId: string, limit = 5, range?: DashboardRange) {
+  const perCustomer = range ? await billTotalsByCustomerInRange(businessId, range) : await billTotalsByCustomer(businessId);
 
   const top = perCustomer
     .map((c) => ({
@@ -814,42 +879,186 @@ export async function getTopCustomersByRevenue(businessId: string, limit = 5) {
   }));
 }
 
-/** "Business Profit Overview" for the current calendar month. Expenses are
- * only ever real, already-tracked figures — service costs (ServiceRecord)
- * and operator salary (base + bonus, the accrued monthly cost of having
- * them on payroll, not just what's still unpaid). Fuel/repairs aren't
- * tracked anywhere in the app yet, so they're deliberately left out rather
- * than guessed. */
-export async function getProfitOverview(businessId: string) {
-  const { start, end } = currentMonthRange();
+/**
+ * "Business Profit Overview" for the range (default: this calendar month).
+ *
+ * REVENUE = what every machine earned, valued exactly as Site Analysis values it:
+ *   - work done in the period: billed work at its share of the bill, unbilled work at the site's
+ *     rate in force on the work date (work at a site with no rate counts 0 and is reported);
+ *   - bill lines not tied to logged work (Summary-bill rows, Direct bills), by bill date;
+ *   - bill-level charges (transport, fuel, extra, bucket/breaker charge, minus discount), by bill date.
+ *   GST is left out: it is collected for the government, not earned.
+ * EXPENSES = operator salary (monthly cost prorated by days, never for days after today)
+ *          + maintenance (service records' cost + Repair / Service / Parts / Tyres expenses)
+ *          + diesel, per machine: the diesel purchases recorded for it in the period when there are
+ *            any, otherwise the litres recorded on its work x the diesel price from Settings
+ *          + other recorded expenses (Transport / Other).
+ * ACTUAL PROFIT = REVENUE - EXPENSES.
+ * Diesel a customer supplied is not deducted from revenue here (revenue is the work's value) and
+ * its litres are costed like any other — the two cancel to the same profit as netting it off the bill.
+ */
+export async function getProfitOverview(businessId: string, range?: DashboardRange) {
+  const { from: start, to: end } = resolveRange(range);
+  const inRange = { gte: start, lte: end };
 
-  const [revenueAgg, serviceAgg, salaryBreakdown] = await Promise.all([
-    db.bill.aggregate({ where: { businessId, billDate: { gte: start, lte: end } }, _sum: { totalAmount: true } }),
-    db.serviceRecord.aggregate({
-      where: { businessId, serviceDate: { gte: start, lte: end } },
-      _sum: { cost: true },
-    }),
-    getSalaryBreakdownForMonth(businessId, start.getFullYear(), start.getMonth()),
-  ]);
+  const [work, unlinkedItems, directBills, billCharges, serviceAgg, expenses, litresByMachine, business, excavators, salaryCostRaw] =
+    await Promise.all([
+      getWorkTotals(businessId, start, end),
+      db.billItem.aggregate({
+        where: { workSessionId: null, bill: { businessId, isDirect: false, billDate: inRange } },
+        _sum: { amount: true },
+      }),
+      db.bill.aggregate({ where: { businessId, isDirect: true, billDate: inRange }, _sum: { subtotal: true } }),
+      db.bill.aggregate({
+        where: { businessId, billDate: inRange },
+        _sum: {
+          transportCharges: true,
+          fuelCharges: true,
+          extraCharges: true,
+          bucketCharge: true,
+          breakerCharge: true,
+          discount: true,
+        },
+      }),
+      db.serviceRecord.aggregate({ where: { businessId, serviceDate: inRange }, _sum: { cost: true } }),
+      db.excavatorExpense.groupBy({
+        by: ["excavatorId", "type"],
+        where: { businessId, date: inRange },
+        _sum: { amount: true },
+      }),
+      getDieselLitresByMachine(businessId, start, end),
+      db.business.findUniqueOrThrow({ where: { id: businessId }, select: { dieselPricePerLitre: true } }),
+      db.excavator.findMany({ where: { businessId }, select: { id: true, name: true, machineNumber: true } }),
+      range ? salaryCostForRange(businessId, range) : salaryCostForMonth(businessId, start.getFullYear(), start.getMonth()),
+    ]);
 
-  const revenue = round2(revenueAgg._sum.totalAmount);
+  // ---- revenue ----
+  const rental = hireTotal(await hiresFor(businessId), start, end);
+  const workRevenue = round2(dec(work.revenue).plus(rental));
+  const otherBillLines = round2(sum([unlinkedItems._sum.amount, directBills._sum.subtotal]));
+  const c = billCharges._sum;
+  const charges = round2(
+    sum([c.transportCharges, c.fuelCharges, c.extraCharges, c.bucketCharge, c.breakerCharge]).minus(dec(c.discount)),
+  );
+  const revenue = round2(sum([workRevenue, otherBillLines, charges]));
+
+  // ---- expenses ----
+  const salaryCost = round2(salaryCostRaw);
+  const typeSum = (types: string[]) =>
+    sum(expenses.filter((e) => types.includes(e.type)).map((e) => e._sum.amount));
   const serviceCost = round2(serviceAgg._sum.cost);
-  // dec() accepts the salary service's amounts whether it hands back numbers or Decimals.
-  const salaryCost = round2(sum(salaryBreakdown.map((op) => dec(op.baseSalary).plus(dec(op.bonus)))));
+  const repairCost = round2(typeSum(["REPAIR", "SERVICE", "PARTS", "TYRES"]));
+  const maintenanceCost = round2(serviceCost.plus(repairCost));
+  const otherCost = round2(typeSum(["TRANSPORT", "OTHER"]));
 
-  const expenses = round2(serviceCost.plus(salaryCost));
-  const netProfit = round2(revenue.minus(expenses));
+  const price = business.dieselPricePerLitre == null ? null : dec(business.dieselPricePerLitre);
+  const purchasedBy = new Map<string, ReturnType<typeof dec>>();
+  for (const e of expenses) {
+    if (e.type !== "DIESEL") continue;
+    purchasedBy.set(e.excavatorId, (purchasedBy.get(e.excavatorId) ?? dec(0)).plus(dec(e._sum.amount)));
+  }
+  const dieselMachines = excavators
+    .map((m) => {
+      const litres = litresByMachine.get(m.id) ?? 0;
+      const purchased = purchasedBy.get(m.id);
+      const method: "purchases" | "litres" | "no-price" | "none" = purchased
+        ? "purchases"
+        : litres > 0
+          ? price
+            ? "litres"
+            : "no-price"
+          : "none";
+      const cost =
+        method === "purchases" ? round2(purchased!) : method === "litres" ? round2(dec(litres).times(price!)) : dec(0);
+      return { id: m.id, name: m.name, machineNumber: m.machineNumber, litres, method, cost: cost.toNumber() };
+    })
+    .filter((m) => m.method !== "none");
+  const dieselCost = round2(sum(dieselMachines.map((m) => m.cost)));
+  const uncostedLitres = Math.round(dieselMachines.filter((m) => m.method === "no-price").reduce((a, m) => a + m.litres, 0) * 100) / 100;
+
+  const expensesTotal = round2(sum([salaryCost, maintenanceCost, dieselCost, otherCost]));
+  const netProfit = round2(revenue.minus(expensesTotal));
   // A percentage, not money: computed from the exact 2-dp figures, rounded to 1 dp.
   const profitMarginPct = revenue.gt(0) ? Math.round((netProfit.toNumber() / revenue.toNumber()) * 1000) / 10 : 0;
 
   return {
     revenue: revenue.toNumber(),
-    expenses: expenses.toNumber(),
+    expenses: expensesTotal.toNumber(),
     netProfit: netProfit.toNumber(),
     profitMarginPct,
     breakdown: [
       { label: "Operator Salary", amount: salaryCost.toNumber() },
-      { label: "Service & Maintenance", amount: serviceCost.toNumber() },
+      { label: "Diesel", amount: dieselCost.toNumber() },
+      { label: "Maintenance", amount: maintenanceCost.toNumber() },
+      { label: "Other Expenses", amount: otherCost.toNumber() },
     ].filter((b) => b.amount > 0),
+    /** Every input of the calculation, for the Detail view. */
+    details: {
+      from: start.toISOString().slice(0, 10),
+      to: end.toISOString().slice(0, 10),
+      revenue: {
+        work: workRevenue.toNumber(),
+        rental,
+        workBilled: round2(work.billedRevenue).toNumber(),
+        workUnbilled: round2(work.unbilledRevenue).toNumber(),
+        workHours: work.hours,
+        unpricedHours: work.unpricedHours,
+        otherBillLines: otherBillLines.toNumber(),
+        charges: charges.toNumber(),
+      },
+      expenses: {
+        salary: salaryCost.toNumber(),
+        service: serviceCost.toNumber(),
+        repairs: repairCost.toNumber(),
+        diesel: dieselCost.toNumber(),
+        dieselPricePerLitre: price?.toNumber() ?? null,
+        uncostedLitres,
+        dieselMachines,
+        other: otherCost.toNumber(),
+      },
+    },
   };
+}
+
+/** A month's operator salary cost: base + bonus for every operator (the accrued cost of payroll). */
+async function salaryCostForMonth(businessId: string, year: number, month: number) {
+  const breakdown = await getSalaryBreakdownForMonth(businessId, year, month);
+  // dec() accepts the salary service's amounts whether it hands back numbers or Decimals.
+  return sum(breakdown.map((op) => dec(op.baseSalary).plus(dec(op.bonus))));
+}
+
+/**
+ * Salary cost of a date range: each calendar month it touches contributes its monthly cost in
+ * proportion to the days of that month inside the range (a whole month counts in full, 1-15 Nov
+ * counts 15/30 of November). Days after today are left out — no salary has been earned for them.
+ */
+export async function salaryCostForRange(businessId: string, range: DashboardRange, now = new Date()) {
+  const end = Math.min(range.to.getTime(), Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 23, 59, 59, 999));
+  if (end < range.from.getTime()) return dec(0);
+  const parts: Promise<ReturnType<typeof dec>>[] = [];
+  let y = range.from.getUTCFullYear();
+  let m = range.from.getUTCMonth();
+  // At most 60 months: the API refuses longer ranges, this is a backstop.
+  for (let i = 0; i < 60; i++) {
+    const monthStart = Date.UTC(y, m, 1);
+    if (monthStart > end) break;
+    const monthEnd = Date.UTC(y, m + 1, 1) - 1;
+    const daysInMonth = Math.round((monthEnd + 1 - monthStart) / DAY);
+    const overlap = Math.round((Math.min(end, monthEnd) + 1 - Math.max(range.from.getTime(), monthStart)) / DAY);
+    const year = y;
+    const month = m;
+    if (overlap > 0) {
+      parts.push(
+        salaryCostForMonth(businessId, year, month).then((cost) =>
+          overlap >= daysInMonth ? cost : cost.times(overlap).div(daysInMonth),
+        ),
+      );
+    }
+    m += 1;
+    if (m === 12) {
+      m = 0;
+      y += 1;
+    }
+  }
+  return sum(await Promise.all(parts));
 }

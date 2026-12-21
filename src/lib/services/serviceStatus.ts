@@ -6,26 +6,27 @@ type ServiceStatusInput = {
   serviceIntervalHrs: number | null;
   businessDefaultIntervalHrs: number;
   lastServiceHourMeter?: number | null;
-  lastServiceNextDueHour?: number | null;
-  /** Business.maintenanceAlertThresholdHrs — configurable per §18, defaults to 50. */
   dueSoonThresholdHrs?: number;
 };
 
-/**
- * Never make the owner calculate this. If a real service has been logged we
- * trust its recorded nextServiceDueHour; otherwise we project forward from
- * the machine's starting hour meter using its own interval override (or the
- * business default). currentHourMeter must always be the machine's latest
- * *approved* reading (see DailyWorkLog.status) — never a pending one.
- */
+// Only explicit interval completions supply the reference. Component deadlines
+// and historical due snapshots do not override today's configured interval.
+export const latestBasic = {
+  where: { serviceType: "BASIC_INTERVAL" },
+  orderBy: [{ createdAt: "desc" as const }, { id: "desc" as const }],
+  take: 1,
+};
+
 export function computeServiceStatus(input: ServiceStatusInput) {
   const interval = input.serviceIntervalHrs ?? input.businessDefaultIntervalHrs;
   const lastServiceHour = input.lastServiceHourMeter ?? input.startingHourMeter;
-  const nextDueHour = input.lastServiceNextDueHour ?? lastServiceHour + interval;
+  const nextDueHour = Math.round((lastServiceHour + interval) * 100) / 100;
   const dueInHours = Math.round((nextDueHour - input.currentHourMeter) * 100) / 100;
   const threshold = input.dueSoonThresholdHrs ?? DEFAULT_DUE_SOON_THRESHOLD_HOURS;
 
   return {
+    interval,
+    lastBasicReading: input.lastServiceHourMeter ?? null,
     nextDueHour,
     dueInHours,
     overdue: dueInHours < 0,

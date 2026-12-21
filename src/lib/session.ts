@@ -44,10 +44,10 @@ export const getValidBusinessSession = cache(async function getValidBusinessSess
       role: true,
       tokenVersion: true,
       businessId: true,
-      business: { select: { id: true, name: true, ownerName: true, frozen: true } },
+      business: { select: { id: true, name: true, ownerName: true, frozen: true, purgeAfter: true } },
     },
   });
-  if (!user) return null;
+  if (!user || user.business.purgeAfter) return null;
   // Tokens issued before tokenVersion existed carry none: treated as version 0,
   // so they stay valid until the account's first revocation.
   if (user.tokenVersion !== (session.user.tokenVersion ?? 0)) return null;
@@ -104,10 +104,10 @@ export const getValidOperatorSession = cache(async function getValidOperatorSess
       isArchived: true,
       language: true,
       tokenVersion: true,
-      business: { select: { operatorLanguage: true, frozen: true } },
+      business: { select: { operatorLanguage: true, frozen: true, purgeAfter: true } },
     },
   });
-  if (!operator || !operator.canLogin || operator.isArchived) return null;
+  if (!operator || operator.business.purgeAfter || !operator.canLogin || operator.isArchived) return null;
   if (operator.businessId !== session.user.businessId) return null;
   if (operator.tokenVersion !== (session.user.tokenVersion ?? 0)) return null;
 

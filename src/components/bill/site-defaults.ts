@@ -12,15 +12,15 @@ export type SiteOption = {
 
 /** The customer's own sites, ongoing ones first. */
 export function sitesForCustomer<T extends SiteOption>(sites: T[], customerId: string): T[] {
-  const rank = (s: T) => (s.status === "ACTIVE" || !s.status ? 0 : s.status === "ON_HOLD" ? 1 : 2);
+  const rank = (s: T) => (s.status === "ACTIVE" || !s.status ? 0 : s.status === "PARTIAL" ? 1 : s.status === "ON_HOLD" ? 2 : 3);
   return sites
     .filter((s) => s.customerId === customerId)
     .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 
-/** The site's saved rate for a tool ("Bucket" / "Breaker"; anything else counts as Bucket). */
+/** The site's saved rate for a tool ("Bucket" / "Breaker"; other tools need an explicit rate). */
 export function siteRateFor(site: SiteOption | undefined, attachment: string | null | undefined): number | null {
-  if (!site) return null;
+  if (!site || !/bucket|breaker|brekar/i.test(attachment ?? "")) return null;
   const rate = /breaker|brekar/i.test(attachment ?? "") ? site.breakerRate : site.bucketRate;
   return rate != null && Number(rate) > 0 ? Number(rate) : null;
 }
