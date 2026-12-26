@@ -138,13 +138,15 @@ describe("each control check fails when its control is missing", () => {
   });
 
   it("the TRUNCATE trigger really refuses a TRUNCATE of the audit log (rolled back either way)", async () => {
+    const hasRows = async () => (await client.query('SELECT EXISTS (SELECT 1 FROM "AuditLog") AS yes')).rows[0].yes;
+    const before = await hasRows(); // a fresh database may have none yet
     await client.query("BEGIN");
     try {
       await expect(client.query('TRUNCATE TABLE "AuditLog"')).rejects.toThrow(/append-only/i);
     } finally {
       await client.query("ROLLBACK");
     }
-    expect((await client.query('SELECT count(*)::int AS n FROM "AuditLog"')).rows[0].n).toBeGreaterThan(0);
+    expect(await hasRows()).toBe(before);
   });
 
   it("control-check-constraints-present: fails when a CHECK constraint is dropped", async () => {
