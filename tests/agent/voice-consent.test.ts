@@ -137,10 +137,20 @@ describe("the voice notice", () => {
 });
 
 describe("transcription is gated on it, not on the browser", () => {
+  // Without a key the route stops at "not set up yet", before the consent check.
+  const withKey = async () => {
+    vi.stubEnv("GROQ_API_KEY", "gsk_test_not_a_real_key");
+    try {
+      return await sendAudio();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  };
+
   it("refuses audio when no consent is recorded", async () => {
     // The disclosure has to be a control. A client that forgets to ask, or
     // chooses not to, still cannot send the owner's voice out of the country.
-    const res = await sendAudio();
+    const res = await withKey();
     expect(res.status).toBe(403);
     expect(JSON.stringify(res.body)).not.toMatch(/gsk_/);
   });
@@ -156,6 +166,6 @@ describe("transcription is gated on it, not on the browser", () => {
   it("refuses again after the consent is withdrawn", async () => {
     await set(true);
     await set(false);
-    expect((await sendAudio()).status).toBe(403);
+    expect((await withKey()).status).toBe(403);
   });
 });

@@ -174,7 +174,7 @@ describe("createSummaryBill", () => {
       transportCharges: 250,
       discount: 0.53,
       items: [
-        { excavatorId: t.excavatorId, siteName: "Site A", fromDate: "2026-10-01", toDate: "2026-10-02", hours: 7.25, ratePerHour: 1234.56 },
+        { attachment: "Bucket", excavatorId: t.excavatorId, siteName: "Site A", fromDate: "2026-10-01", toDate: "2026-10-02", hours: 7.25, ratePerHour: 1234.56 },
         { excavatorId: t.excavatorId, siteName: "Site B", attachment: "Breaker", fromDate: "2026-10-03", toDate: "2026-10-03", hours: 3, ratePerHour: 999.99 },
       ],
     });
@@ -199,7 +199,7 @@ describe("createSummaryBill", () => {
       dieselLiters: 40,
       dieselPricePerLiter: 95,
       items: [
-        { excavatorId: t.excavatorId, siteName: "Site A", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 10, ratePerHour: 1000 },
+        { attachment: "Bucket", excavatorId: t.excavatorId, siteName: "Site A", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 10, ratePerHour: 1000 },
       ],
     });
     const row = await fresh(ok(await createSummaryBill(t.businessId, t.actor, input)).bill.id);
@@ -216,7 +216,7 @@ describe("createSummaryBill", () => {
       dieselPricePerLiter: 95,
       deductDiesel: false,
       items: [
-        { excavatorId: t.excavatorId, siteName: "Site A", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 10, ratePerHour: 1000 },
+        { attachment: "Bucket", excavatorId: t.excavatorId, siteName: "Site A", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 10, ratePerHour: 1000 },
       ],
     });
     const row = await fresh(ok(await createSummaryBill(t.businessId, t.actor, input)).bill.id);
@@ -233,7 +233,7 @@ describe("createSummaryBill", () => {
           t.businessId,
           t.actor,
           summaryInput(t, {
-            items: [{ excavatorId: other.excavatorId, siteName: "X", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 1, ratePerHour: 1 }],
+            items: [{ attachment: "Bucket", excavatorId: other.excavatorId, siteName: "X", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 1, ratePerHour: 1 }],
           }),
         ),
       );

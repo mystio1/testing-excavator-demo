@@ -99,7 +99,7 @@ describe("buildBillsRegisterWorkbook", () => {
           tenant.businessId,
           tenant.actor,
           summaryInput(tenant, {
-            items: [{ excavatorId: tenant.excavatorId, siteName: "S2", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 18.8, ratePerHour: 1800.5 }],
+            items: [{ attachment: "Bucket", excavatorId: tenant.excavatorId, siteName: "S2", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 18.8, ratePerHour: 1800.5 }],
           }),
         ),
       ); // 33849.40
@@ -147,7 +147,7 @@ describe("spreadsheet formula injection", () => {
           summaryInput(tenant, {
             customerId: customer.id,
             notes: EVIL[2],
-            items: [{ excavatorId: tenant.excavatorId, siteName: EVIL[3], fromDate: "2026-10-01", toDate: "2026-10-01", hours: 1, ratePerHour: 10 }],
+            items: [{ attachment: "Bucket", excavatorId: tenant.excavatorId, siteName: EVIL[3], fromDate: "2026-10-01", toDate: "2026-10-01", hours: 1, ratePerHour: 10 }],
           }),
         ),
       );

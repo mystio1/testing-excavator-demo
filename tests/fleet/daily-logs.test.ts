@@ -355,7 +355,8 @@ describe("what the operator portal sees", () => {
       const m = await newMachine(own);
       await newActiveSession(own, m.id);
 
-      const since = operatorHistorySince();
+      // Seen from soon after the job's fixed date (1 Oct 2026), so this does not expire.
+      const since = operatorHistorySince(new Date("2026-10-15"));
       const adminWork = await listRecentAdminWork(own.operatorId, m.id, since, own.businessId);
       expect(adminWork).toHaveLength(1);
       expect(adminWork[0]).toMatchObject({ source: "ADMIN", startHourMeter: 100 });

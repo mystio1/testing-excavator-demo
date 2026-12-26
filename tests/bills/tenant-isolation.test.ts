@@ -92,7 +92,7 @@ describe("services", () => {
       billDate: "2026-10-05",
       billNumber: "HACK-1",
       billType: "NON_GST",
-      items: [{ id: itemId, excavatorId: b.excavatorId, siteName: "x", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 1, ratePerHour: 1 }],
+      items: [{ attachment: "Bucket", id: itemId, excavatorId: b.excavatorId, siteName: "x", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 1, ratePerHour: 1 }],
     });
     expect(failed(await updateBill(b.businessId, b.actor, billId, update)).code).toBe("NOT_FOUND");
     expect(failed(await deleteBill(b.businessId, b.actor, billId)).code).toBe("NOT_FOUND");
@@ -119,7 +119,7 @@ describe("services", () => {
         await createSummaryBill(
           b.businessId,
           b.actor,
-          summaryInput(b, { items: [{ excavatorId: a.excavatorId, siteName: "x", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 1, ratePerHour: 1 }] }),
+          summaryInput(b, { items: [{ attachment: "Bucket", excavatorId: a.excavatorId, siteName: "x", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 1, ratePerHour: 1 }] }),
         ),
       ).code,
     ).toBe("NOT_FOUND");
@@ -155,7 +155,7 @@ describe("routes", () => {
             billDate: "2026-10-05",
             billNumber: "HACK-2",
             billType: "NON_GST",
-            items: [{ id: itemId, excavatorId: b.excavatorId, siteName: "x", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 1, ratePerHour: 1 }],
+            items: [{ attachment: "Bucket", id: itemId, excavatorId: b.excavatorId, siteName: "x", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 1, ratePerHour: 1 }],
           },
         }),
         ctx({ id: billId }),

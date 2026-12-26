@@ -37,7 +37,7 @@ const edit = (bill: { billNumber: string }, itemId: string, hours: number, expec
     billNumber: bill.billNumber,
     billType: "NON_GST",
     expectedVersion,
-    items: [{ id: itemId, excavatorId: t.excavatorId, siteName: "S", fromDate: day, toDate: day, hours, ratePerHour: 1000 }],
+    items: [{ attachment: "Bucket", id: itemId, excavatorId: t.excavatorId, siteName: "S", fromDate: day, toDate: day, hours, ratePerHour: 1000 }],
   });
 const codeOf = (r: object) => ("code" in r ? (r as { code?: string }).code : undefined);
 const succeeded = (r: object) => !("error" in r);

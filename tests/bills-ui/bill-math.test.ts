@@ -64,7 +64,7 @@ const row = (over: Partial<Row> = {}): Row => ({
   toDate: "2026-10-01",
   hours: "8",
   rate: "1000",
-  attachment: "",
+  attachment: "Bucket",
   ...over,
 });
 
@@ -238,8 +238,10 @@ describe("submitBlocker", () => {
     expect(submitBlocker({ ...ok, rows: [row(), row({ key: 2, hours: "-1" })] })).toBe(msg);
   });
 
-  it("does not require a rate (a zero-rate line is allowed)", () => {
-    expect(submitBlocker({ ...ok, rows: [row({ rate: "" })] })).toBeNull();
+  it("needs a tool and a rate on every row", () => {
+    const msg = "Choose a tool and enter a rate on every row";
+    expect(submitBlocker({ ...ok, rows: [row({ rate: "" })] })).toBe(msg);
+    expect(submitBlocker({ ...ok, rows: [row({ attachment: "" })] })).toBe(msg);
   });
 
   it("needs a typed number for GST bills, in edit mode, and for a manual number", () => {
@@ -295,7 +297,7 @@ describe("buildPayload", () => {
           id: undefined,
           excavatorId: "m1",
           siteName: "Site A",
-          attachment: undefined,
+          attachment: "Bucket",
           fromDate: "2026-10-01",
           toDate: "2026-10-01",
           hours: 8,
@@ -528,7 +530,7 @@ describe("quickFillRows", () => {
 describe("bill row limit (resource bound)", () => {
   it("a bill request with more than MAX_BILL_ROWS rows is a validation error", async () => {
     const { generateSummaryBillSchema, MAX_BILL_ROWS } = await import("@/lib/validation/bill");
-    const row = { excavatorId: "e", siteName: "s", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 1, ratePerHour: 1 };
+    const row = { excavatorId: "e", siteName: "s", attachment: "Bucket", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 1, ratePerHour: 1 };
     const base = { customerId: "c", billDate: "2026-10-01", billType: "NON_GST" as const, showCustomerPhone: true };
     expect(generateSummaryBillSchema.safeParse({ ...base, items: Array.from({ length: MAX_BILL_ROWS }, () => row) }).success).toBe(true);
     const over = generateSummaryBillSchema.safeParse({ ...base, items: Array.from({ length: MAX_BILL_ROWS + 1 }, () => row) });

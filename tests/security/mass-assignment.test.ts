@@ -206,7 +206,7 @@ describe("money routes: derived values cannot be set from the body", () => {
           billDate: day,
           billNumber: before.billNumber,
           billType: "NON_GST",
-          items: [{ id: undefined, excavatorId: A.excavatorId, siteName: "S", fromDate: day, toDate: day, hours: 2, ratePerHour: 1000 }],
+          items: [{ attachment: "Bucket", id: undefined, excavatorId: A.excavatorId, siteName: "S", fromDate: day, toDate: day, hours: 2, ratePerHour: 1000 }],
           // forbidden / server-derived
           totalAmount: 1,
           subtotal: 1,

@@ -285,11 +285,14 @@ describe("getProfitOverview", () => {
       data: { businessId: a.businessId, excavatorId: a.excavatorId, serviceDate: new Date(), hourMeterAtService: 11, cost: "0.20" },
     });
 
+    // Profit counts bill lines, not bill totals. These bills have no rows; a direct bill's work is its subtotal.
+    await db.bill.updateMany({ where: { businessId: { in: [a.businessId, b.businessId] } }, data: { isDirect: true } });
+
     const profit = await getProfitOverview(a.businessId);
     expect(profit.revenue).toBe(110.6);
     expect(profit.expenses).toBe(0.3); // 0.10 + 0.20, not 0.30000000000000004
     expect(profit.netProfit).toBe(110.3);
-    expect(profit.breakdown).toEqual([{ label: "Service & Maintenance", amount: 0.3 }]);
+    expect(profit.breakdown).toEqual([{ label: "Maintenance", amount: 0.3 }]);
 
     // Tenant B has no service records and its own revenue.
     const other = await getProfitOverview(b.businessId);

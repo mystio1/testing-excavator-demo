@@ -96,7 +96,7 @@ describe("authentication and the error contract", () => {
       req("POST", "/api/bills/summary", {
         body: {
           ...summaryInput(t),
-          items: [{ excavatorId: t.excavatorId, siteName: "S", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 1, ratePerHour: 1e12 }],
+          items: [{ attachment: "Bucket", excavatorId: t.excavatorId, siteName: "S", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 1, ratePerHour: 1e12 }],
         },
       }),
       undefined,
@@ -190,7 +190,7 @@ describe("bill detail, update and delete over HTTP", () => {
             billNumber: created.billNumber,
             billType: "NON_GST",
             ...(expectedVersion === undefined ? {} : { expectedVersion }),
-            items: [{ id: item.id, excavatorId: t.excavatorId, siteName: "S", fromDate: "2026-10-01", toDate: "2026-10-01", hours, ratePerHour: 1000 }],
+            items: [{ attachment: "Bucket", id: item.id, excavatorId: t.excavatorId, siteName: "S", fromDate: "2026-10-01", toDate: "2026-10-01", hours, ratePerHour: 1000 }],
           },
         }),
         ctx({ id: created.id }),
@@ -370,10 +370,10 @@ describe("GET /api/bills pagination", () => {
 });
 
 describe("unbilled work list is bounded", () => {
-  it("never returns more than 500 rows", async () => {
+  it("never returns more than 1000 rows", async () => {
     const big = await createTenant("bill-unbilled-cap");
     try {
-      const data = Array.from({ length: 505 }, (_, i) => ({
+      const data = Array.from({ length: 1005 }, (_, i) => ({
         businessId: big.businessId,
         excavatorId: big.excavatorId,
         customerId: big.customerId,
@@ -389,13 +389,13 @@ describe("unbilled work list is bounded", () => {
       await db.workSession.createMany({ data });
 
       const rows = await listUnbilledWorkSessions(big.businessId, big.customerId);
-      expect(rows).toHaveLength(500);
+      expect(rows).toHaveLength(1000);
 
       actAs(big);
       const res = await newBillFormRoute(req("GET", `/api/bills/new?customerId=${big.customerId}`), undefined);
       expect(res.status).toBe(200);
       const form = await body<{ sessions: { id: string; totalHours: number }[] }>(res);
-      expect(form.sessions).toHaveLength(500);
+      expect(form.sessions).toHaveLength(1000);
       expect(form.sessions[0].totalHours).toBe(1);
     } finally {
       await cleanupTenant(big.businessId);

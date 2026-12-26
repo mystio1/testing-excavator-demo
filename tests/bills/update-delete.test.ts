@@ -36,6 +36,7 @@ type RawUpdate = Partial<z.input<typeof updateBillSchema>>;
 type LineSpec = { id?: string; hours: number; rate: number; site?: string };
 const line = ({ id, hours, rate, site }: LineSpec, t0: TestTenant) => ({
   ...(id ? { id } : {}),
+  attachment: "Bucket",
   excavatorId: t0.excavatorId,
   siteName: site ?? "Edited Site",
   fromDate: "2026-10-01",

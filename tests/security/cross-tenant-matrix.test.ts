@@ -46,6 +46,7 @@ import { GET as periodsGET, POST as periodsPOST } from "@/app/api/operators/[id]
 import { GET as periodDetailGET, PATCH as periodDetailPATCH } from "@/app/api/operators/[id]/periods/[periodId]/route";
 import { GET as leavesGET, POST as leavesPOST } from "@/app/api/operators/[id]/leaves/route";
 import { DELETE as leaveDeleteDELETE } from "@/app/api/operators/[id]/leaves/[leaveId]/route";
+import { DELETE as expenseDELETE } from "@/app/api/expenses/[id]/route";
 import { GET as siteDetailGET, PATCH as siteDetailPATCH } from "@/app/api/sites/[id]/route";
 import { PATCH as siteRatesPATCH } from "@/app/api/sites/[id]/rates/route";
 import { GET as siteAnalysisDetailGET } from "@/app/api/sites/[id]/analysis/route";
@@ -100,7 +101,7 @@ beforeAll(async () => {
   const bill = await createSummaryBill(A.businessId, A.actor, {
     customerId: A.customerId, billDate: "2026-10-04", billType: "NON_GST", billNumber: `ABILL-${marker}`,
     transportCharges: 0, fuelCharges: 0, extraCharges: 0, bucketCharge: 0, breakerCharge: 0, discount: 0, showCustomerPhone: true,
-    items: [{ excavatorId: A.excavatorId, siteName: `ASITE-${marker}`, fromDate: "2026-10-01", toDate: "2026-10-01", hours: 2, ratePerHour: 1000 }],
+    items: [{ attachment: "Bucket", excavatorId: A.excavatorId, siteName: `ASITE-${marker}`, fromDate: "2026-10-01", toDate: "2026-10-01", hours: 2, ratePerHour: 1000 }],
   } as never);
   if ("error" in bill) throw new Error(bill.error);
   ids.billId = bill.bill.id;
@@ -129,6 +130,9 @@ beforeAll(async () => {
       data: { businessId: A.businessId, operatorId: A.operatorId, startDate: new Date("2026-03-01"), status: "ACTIVE", monthlySalary: 30000 },
     })
   ).id;
+  ids.expenseId = (
+    await db.excavatorExpense.create({ data: { businessId: A.businessId, excavatorId: A.excavatorId, date: new Date("2026-10-01"), type: "OTHER", amount: 10 } })
+  ).id;
   ids.leaveId = (
     await db.operatorLeave.create({
       data: { businessId: A.businessId, operatorId: A.operatorId, startDate: new Date("2026-08-27"), endDate: new Date("2026-09-13"), type: "UNPAID" },
@@ -154,7 +158,7 @@ const WRITES_AND_READS = (): Case[] => [
   c("GET bill export", () => billExportGET(req("GET", "/x"), ctx({ id: ids.billId }))),
   c("PATCH bill", () =>
     billPATCH(
-      req("PATCH", "/x", { body: { customerId: B.customerId, billDate: day, billNumber: "XT-1", billType: "NON_GST", items: [{ excavatorId: B.excavatorId, siteName: "S", fromDate: day, toDate: day, hours: 1, ratePerHour: 1 }] } }),
+      req("PATCH", "/x", { body: { customerId: B.customerId, billDate: day, billNumber: "XT-1", billType: "NON_GST", items: [{ attachment: "Bucket", excavatorId: B.excavatorId, siteName: "S", fromDate: day, toDate: day, hours: 1, ratePerHour: 1 }] } }),
       ctx({ id: ids.billId }),
     ),
   ),
@@ -221,6 +225,8 @@ const WRITES_AND_READS = (): Case[] => [
   c("GET operator leaves", () => leavesGET(req("GET", "/x"), ctx({ id: A.operatorId }))),
   c("POST operator leave", () => leavesPOST(req("POST", "/x", { body: { startDate: day, endDate: day, type: "UNPAID" } }), ctx({ id: A.operatorId }))),
   c("DELETE operator leave", () => leaveDeleteDELETE(req("DELETE", "/x"), ctx({ id: A.operatorId, leaveId: ids.leaveId }))),
+  // ---- expenses
+  c("DELETE expense", () => expenseDELETE(req("DELETE", "/x"), ctx({ id: ids.expenseId }))),
   // ---- sites
   c("GET site detail", () => siteDetailGET(req("GET", "/x"), ctx({ id: A.siteId }))),
   c("PATCH site detail", () => siteDetailPATCH(req("PATCH", "/x", { body: { name: "Hijack" } }), ctx({ id: A.siteId }))),
@@ -231,7 +237,7 @@ const WRITES_AND_READS = (): Case[] => [
 ];
 
 async function snapshotA() {
-  const [bill, payment, customer, operator, excavator, session, log, tx, bank, wr, join] = await Promise.all([
+  const [bill, payment, customer, operator, excavator, session, log, tx, bank, wr, join, expense] = await Promise.all([
     db.bill.findUnique({ where: { id: ids.billId } }),
     db.payment.findUnique({ where: { id: ids.paymentId } }),
     db.customer.findUnique({ where: { id: A.customerId } }),
@@ -243,6 +249,7 @@ async function snapshotA() {
     db.bankAccount.findUnique({ where: { id: ids.bankId } }),
     db.operatorWorkRequest.findUnique({ where: { id: ids.workRequestId } }),
     db.operatorJoinRequest.findUnique({ where: { id: ids.joinRequestId } }),
+    db.excavatorExpense.findUnique({ where: { id: ids.expenseId } }),
   ]);
   const counts = {
     bills: await db.bill.count({ where: { businessId: A.businessId } }),
@@ -251,7 +258,7 @@ async function snapshotA() {
     sessions: await db.workSession.count({ where: { businessId: A.businessId } }),
     audit: await db.auditLog.count({ where: { businessId: A.businessId } }),
   };
-  return JSON.stringify({ bill, payment, customer, operator, excavator, session, log, tx, bank, wr, join, counts });
+  return JSON.stringify({ bill, payment, customer, operator, excavator, session, log, tx, bank, wr, join, expense, counts });
 }
 
 describe("tenant B cannot reach tenant A through ANY id-addressed endpoint", () => {

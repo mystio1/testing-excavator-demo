@@ -16,7 +16,7 @@ describe("bills list: server-side search and filter across pages", () => {
         billNumber: `SRCH-${String(n).padStart(3, "0")}`,
         transportCharges: 0, fuelCharges: 0, extraCharges: 0, bucketCharge: 0, breakerCharge: 0, discount: 0,
         showCustomerPhone: true,
-        items: [{ excavatorId: t.excavatorId, siteName: n === 1 ? "Rare Quarry Site" : "Common Site", fromDate: "2026-09-01", toDate: "2026-09-01", hours: n, ratePerHour: 1000 }],
+        items: [{ attachment: "Bucket", excavatorId: t.excavatorId, siteName: n === 1 ? "Rare Quarry Site" : "Common Site", fromDate: "2026-09-01", toDate: "2026-09-01", hours: n, ratePerHour: 1000 }],
       } as never);
     for (let n = 1; n <= 12; n++) {
       const r = await mk(n);

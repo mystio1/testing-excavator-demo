@@ -88,7 +88,7 @@ describe("bill audit trail", () => {
       billNumber: bill.billNumber,
       billType: "NON_GST",
       reason: "Customer renegotiated the rate",
-      items: [{ id: items[0].id, excavatorId: t.excavatorId, siteName: "Summary Site", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 10, ratePerHour: 1250.5 }],
+      items: [{ attachment: "Bucket", id: items[0].id, excavatorId: t.excavatorId, siteName: "Summary Site", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 10, ratePerHour: 1250.5 }],
     });
     ok(await updateBill(t.businessId, t.actor, bill.id, input));
 
@@ -188,7 +188,7 @@ describe("refused changes leave no audit trail", () => {
         billNumber: bill.billNumber,
         billType: "NON_GST",
         ...(expectedVersion === undefined ? {} : { expectedVersion }),
-        items: [{ id: items[0].id, excavatorId: t.excavatorId, siteName: "S", fromDate: "2026-10-01", toDate: "2026-10-01", hours, ratePerHour: 1000 }],
+        items: [{ attachment: "Bucket", id: items[0].id, excavatorId: t.excavatorId, siteName: "S", fromDate: "2026-10-01", toDate: "2026-10-01", hours, ratePerHour: 1000 }],
       });
     expect(failed(await updateBill(t.businessId, t.actor, bill.id, edit(9, 0))).code).toBe("RESOURCE_MODIFIED"); // version is 1 after the payment
     expect(failed(await updateBill(t.businessId, t.actor, bill.id, edit(4))).code).toBe("BILL_TOTAL_BELOW_PAID");
