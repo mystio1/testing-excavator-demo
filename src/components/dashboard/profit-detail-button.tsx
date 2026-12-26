@@ -109,7 +109,7 @@ export function ProfitDetailButton({ profit, periodLabel }: { profit: Profit; pe
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+export function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="flex flex-col gap-1.5 rounded-xl bg-muted/40 p-3">
       <h3 className="text-xs font-bold tracking-wide text-muted-foreground uppercase">{title}</h3>
@@ -118,9 +118,9 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-const money = (v: number) => (v < 0 ? `−${formatCurrency(-v)}` : formatCurrency(v));
+const money = (v: number) => (v < 0 ? `−${formatCurrency(-v)}` : formatCurrency(v || 0)); // || 0: -0 would print "-₹0"
 
-function Line({ label, value }: { label: string; value: number }) {
+export function Line({ label, value }: { label: string; value: number }) {
   return (
     <div className="flex items-baseline justify-between gap-3 text-sm">
       <span>{label}</span>
@@ -129,7 +129,7 @@ function Line({ label, value }: { label: string; value: number }) {
   );
 }
 
-function Sub({ label, value }: { label: string; value: number }) {
+export function Sub({ label, value }: { label: string; value: number }) {
   return (
     <div className="flex items-baseline justify-between gap-3 pl-3 text-xs text-muted-foreground">
       <span>{label}</span>
@@ -138,7 +138,7 @@ function Sub({ label, value }: { label: string; value: number }) {
   );
 }
 
-function Total({ label, value, tone }: { label: string; value: number; tone: string }) {
+export function Total({ label, value, tone }: { label: string; value: number; tone: string }) {
   return (
     <div className="mt-1 flex items-baseline justify-between gap-3 border-t pt-1.5 text-base font-bold">
       <span>{label}</span>
@@ -147,11 +147,11 @@ function Total({ label, value, tone }: { label: string; value: number; tone: str
   );
 }
 
-function Note({ children }: { children: React.ReactNode }) {
+export function Note({ children }: { children: React.ReactNode }) {
   return <p className="text-xs text-muted-foreground">{children}</p>;
 }
 
-function Warn({ children }: { children: React.ReactNode }) {
+export function Warn({ children }: { children: React.ReactNode }) {
   return (
     <p className="flex gap-1.5 rounded-md bg-amber-500/10 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-300">
       <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />

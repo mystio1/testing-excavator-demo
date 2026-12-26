@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import {
+  dashboardRangeFromDays,
   getAlerts,
   getDashboardSummary,
   getMonthlyHoursTrend,
@@ -314,5 +315,37 @@ describe("getAlerts", () => {
     // The dashboard card counts agree with the alert list.
     expect((await getDashboardSummary(b.businessId)).cards.pendingApprovalsCount).toBe(1);
     expect((await getDashboardSummary(a.businessId)).cards.pendingApprovalsCount).toBe(0);
+  });
+});
+
+describe("the Total Amount detail", () => {
+  it("splits out GST and unbilled work, and adds up to the card", async () => {
+    const t = await createTenant("dash-detail");
+    const day = (d: string) => new Date(`${d}T00:00:00.000Z`);
+    try {
+      const { businessId, customerId, siteId, excavatorId, operatorId } = t;
+      await db.site.update({ where: { id: siteId }, data: { bucketRate: 1000 } });
+      const bill = { businessId, customerId, billType: "GST", billDate: day("2025-09-05"), letterhead: {} };
+      await db.bill.create({ data: { ...bill, billNumber: "G-1", subtotal: 1000, cgst: 90, sgst: 90, totalAmount: 1180, paidAmount: 180, status: "PARTIAL" } });
+      await db.bill.create({ data: { ...bill, billNumber: "G-2", subtotal: 100, igst: 18, totalAmount: 118 } });
+      // Outside the dates: counts nowhere below.
+      await db.bill.create({ data: { ...bill, billNumber: "G-3", billDate: day("2025-08-31"), subtotal: 999, totalAmount: 999 } });
+      await db.workSession.create({
+        data: {
+          businessId, customerId, siteId, excavatorId, operatorId, startHourMeter: 0, status: "COMPLETED", attachment: "Bucket",
+          startDate: day("2025-09-02"), endDate: day("2025-09-02"), totalHours: 5,
+          dailyLogs: { create: [{ date: day("2025-09-02"), hoursWorked: 5, attachment: "Bucket" }] },
+        },
+      });
+      const { cards } = await getDashboardSummary(businessId, dashboardRangeFromDays("2025-09-01", "2025-09-30"));
+      expect(cards.totalAmountDetail).toEqual({
+        billsCount: 2, billed: 1298, billedBeforeGst: 1100, gst: 198, rental: 0,
+        unbilled: 5000, unbilledHours: 5, unpricedHours: 0, paid: 180,
+      });
+      expect(cards.totalAmountInRange).toBe(6298);
+      expect(cards.pendingAmountInRange).toBe(6118);
+    } finally {
+      await cleanupTenant(t.businessId);
+    }
   });
 });

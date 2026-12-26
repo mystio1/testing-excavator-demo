@@ -483,8 +483,8 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
       "The Home dashboard shows:\n" +
       "- Revenue: bills made this month, including GST.\n" +
       "- Amount Received: all payments recorded so far.\n" +
-      "- Total Amount: all bills ever, plus approved work not yet billed (valued at site rates).\n" +
-      "- Pending Amount: Total Amount − Amount Received.\n" +
+      "- Total Amount: bills dated in the chosen dates and monthly rental, plus approved work in those dates not yet billed (valued at site rates). Its Detail button shows each part.\n" +
+      "- Pending Amount: Total Amount minus what has been paid on those bills. All-time pending is written under the filter.\n" +
       "It also shows hours worked, salary due, top customers, trends and alerts.",
   },
   {

@@ -31,6 +31,7 @@ import { MissingRateAlert, type MissingRateSites } from "@/components/missing-ra
 import { AlertBanner } from "@/components/dashboard/alert-banner";
 import { MonthlyBarChart } from "@/components/dashboard/monthly-bar-chart";
 import { HoursDetailButton } from "@/components/dashboard/hours-detail-button";
+import { TotalDetailButton } from "@/components/dashboard/total-detail-button";
 import { ProfitOverview } from "@/components/dashboard/profit-overview";
 import { ProfitDetailButton } from "@/components/dashboard/profit-detail-button";
 import { PaymentCollectionStatus } from "@/components/dashboard/payment-collection-status";
@@ -127,7 +128,7 @@ export default function DashboardPage() {
               Updating figures…
             </p>
           ) : (
-            <p className="text-xs text-muted-foreground">Total &amp; Pending are all-time</p>
+            <p className="text-xs text-muted-foreground">All-time pending: {formatCurrency(cards.pendingAmount)}</p>
           )}
         </div>
       </div>
@@ -156,22 +157,31 @@ export default function DashboardPage() {
           accent="info"
         />
         {/* Total Amount counts invoiced bills PLUS approved work that has not
-            been billed yet (valued at the site rates), which is exactly what
-            Site Analysis counts — so the Pending shown there is part of this
-            total instead of missing from it. */}
+            been billed yet (valued at the site rates), as Site Analysis does.
+            Both are for the chosen dates; all-time pending is under the filter. */}
         <SummaryCard
           icon={Wallet}
           label="Total Amount"
-          value={formatCurrencyCompact(cards.totalRevenueAllTime)}
-          exactValue={formatCurrency(cards.totalRevenueAllTime)}
+          value={formatCurrencyCompact(cards.totalAmountInRange ?? cards.totalRevenueAllTime)}
+          exactValue={formatCurrency(cards.totalAmountInRange ?? cards.totalRevenueAllTime)}
+          action={
+            cards.totalAmountDetail && (
+              <TotalDetailButton
+                detail={cards.totalAmountDetail}
+                total={cards.totalAmountInRange}
+                pending={cards.pendingAmountInRange}
+                periodLabel={periodLabel}
+              />
+            )
+          }
           accent="premium"
         />
         <Link href="/site-analysis" className="block">
           <SummaryCard
             icon={Hourglass}
             label="Pending Amount"
-            value={formatCurrencyCompact(cards.pendingAmount)}
-            exactValue={formatCurrency(cards.pendingAmount)}
+            value={formatCurrencyCompact(cards.pendingAmountInRange ?? cards.pendingAmount)}
+            exactValue={formatCurrency(cards.pendingAmountInRange ?? cards.pendingAmount)}
             accent="danger"
           />
         </Link>

@@ -417,6 +417,7 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
     componentAlerts,
     siteTotals,
     receivedInRangeAgg,
+    workInRange,
   ] = await Promise.all([
     db.business.findUniqueOrThrow({
       where: { id: businessId },
@@ -435,7 +436,8 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
     getHoursForSessionsOverlappingRange(businessId, lastMonthStart, lastMonthEnd),
     db.bill.aggregate({
       where: { businessId, billDate: { gte: start, lte: end } },
-      _sum: { totalAmount: true },
+      _sum: { totalAmount: true, paidAmount: true, cgst: true, sgst: true, igst: true },
+      _count: true,
     }),
     db.bill.aggregate({
       where: { businessId, billDate: { gte: lastMonthStart, lte: lastMonthEnd } },
@@ -476,6 +478,7 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
       where: { businessId, date: { gte: start, lte: end } },
       _sum: { amount: true },
     }),
+    getWorkTotals(businessId, start, end),
   ]);
 
   const hires = await hiresFor(businessId);
@@ -503,6 +506,26 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
   /** Of that total, what has not been collected — the figure Site Analysis
    * calls Pending, over the whole business. */
   const pendingAmount = round2(dec(totalRevenueAllTime).minus(dec(amountReceived))).toNumber();
+  // The same two figures for the window: its bills, its unbilled work and its rent. Pending takes off
+  // what was paid on THOSE bills (whenever it was paid), so a payment for an older bill cannot make
+  // it negative. Over all time both equal the all-time figures above.
+  const totalAmountInRange = round2(dec(revenueThisMonth).plus(dec(workInRange.unbilledRevenue))).toNumber();
+  const pendingAmountInRange = round2(dec(totalAmountInRange).minus(dec(revenueAgg._sum.paidAmount))).toNumber();
+  const billedInRange = round2(revenueAgg._sum.totalAmount);
+  const gstInRange = round2(sum([revenueAgg._sum.cgst, revenueAgg._sum.sgst, revenueAgg._sum.igst]));
+  /** The parts of the two figures above, for the card's Detail:
+   * billedBeforeGst + gst = billed; billed + rental + unbilled = total; total - paid = pending. */
+  const totalAmountDetail = {
+    billsCount: revenueAgg._count,
+    billed: billedInRange.toNumber(),
+    billedBeforeGst: round2(billedInRange.minus(gstInRange)).toNumber(),
+    gst: gstInRange.toNumber(),
+    rental: round2(dec(revenueThisMonth).minus(billedInRange)).toNumber(),
+    unbilled: round2(workInRange.unbilledRevenue).toNumber(),
+    unbilledHours: workInRange.unbilledHours,
+    unpricedHours: workInRange.unpricedHours,
+    paid: round2(revenueAgg._sum.paidAmount).toNumber(),
+  };
   const revenueTrendPct = percentChange(revenueThisMonth, revenueLastMonth);
   const hoursTrendPct = percentChange(hoursThisMonth, hoursLastMonth);
 
@@ -551,6 +574,9 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
     billedRevenueAllTime: billedAllTime,
     unbilledRevenueAllTime: round2(dec(siteTotals.unbilledRevenue).plus(rentalAllTime)).toNumber(),
     pendingAmount,
+    totalAmountInRange,
+    pendingAmountInRange,
+    totalAmountDetail,
     totalBillsCount: allTimeAgg._count,
     upcomingServices: excavatorsWithStatus.filter((e) => e.serviceStatus.dueSoon).length,
     operatorSalaryDue: toNumber(operatorSalaryDue),

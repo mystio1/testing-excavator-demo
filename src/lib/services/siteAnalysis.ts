@@ -560,9 +560,10 @@ export async function getWorkTotals(businessId: string, from: Date, to: Date) {
   const rows = await db.$queryRaw<AggRow[]>(Prisma.sql`
     ${entriesCte({ businessId })}
     SELECT ${AGG_SELECT},
-           COALESCE(sum(hours) FILTER (WHERE "rateMissing"), 0)::float8 AS "unpricedHours"
+           COALESCE(sum(hours) FILTER (WHERE "rateMissing"), 0)::float8 AS "unpricedHours",
+           COALESCE(sum(hours) FILTER (WHERE NOT billed), 0)::float8 AS "unbilledHours"
     FROM val WHERE date >= ${from}::timestamp AND date <= ${to}::timestamp`);
-  return { ...toTotals(rows[0]), unpricedHours: num(rows[0]?.unpricedHours) };
+  return { ...toTotals(rows[0]), unpricedHours: num(rows[0]?.unpricedHours), unbilledHours: num(rows[0]?.unbilledHours) };
 }
 
 /** Diesel litres filled per machine in the window (approved entries only). */
