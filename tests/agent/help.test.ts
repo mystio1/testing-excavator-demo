@@ -132,12 +132,12 @@ describe("answerFromKnowledge", () => {
   });
 
   it("never speaks the model's private reasoning", async () => {
-    const fetchImpl = (async () => ok("<think>the user wants…</think>Tap Give Money on the bill.")) as unknown as typeof fetch;
+    const fetchImpl = (async () => ok("<think>the user wants…</think>Tap Mark as Paid on the bill.")) as unknown as typeof fetch;
     const answer = await answerFromKnowledge(
       { question: "payment", guide: [{ title: "t", body: "b" }], lang: "en" },
       { apiKey: "test", fetchImpl },
     );
-    expect(answer).toBe("Tap Give Money on the bill.");
+    expect(answer).toBe("Tap Mark as Paid on the bill.");
   });
 
   it("reports a missing key and a rate limit as such", async () => {

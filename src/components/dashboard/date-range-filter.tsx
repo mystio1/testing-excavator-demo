@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import { dashboardQuerySchema } from "@/lib/validation/dashboard";
 
 /** An inclusive day range as yyyy-MM-dd strings (the viewer's local calendar days). */
 export type DayRange = { from: string; to: string };
@@ -138,6 +139,8 @@ export function DateRangeFilter({
                 e.preventDefault();
                 if (!draft.from || !draft.to) return setError("Pick both dates");
                 if (draft.from > draft.to) return setError("'From' must be on or before 'To'");
+                const checked = dashboardQuerySchema.safeParse(draft);
+                if (!checked.success) return setError(checked.error.issues[0].message);
                 pick(draft);
               }}
             >

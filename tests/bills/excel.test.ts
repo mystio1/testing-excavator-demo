@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { addPayment, createDirectBill, createSummaryBill, getBillDetail, listAllBills, toBillPreviewData } from "@/lib/services/bills";
 import { buildBillWorkbook, buildBillsRegisterWorkbook } from "@/lib/services/billExcel";
 import { formatCurrency } from "@/lib/utils/currency";
-import { cleanupTenant, createTenant, type TestTenant } from "../helpers/tenant";
+import { cleanupTenant, createTenant, taxOf, type TestTenant } from "../helpers/tenant";
 import { directInput, ok, summaryInput, uniq } from "./helpers";
 
 /**
@@ -48,7 +48,7 @@ describe("buildBillWorkbook", () => {
           dieselLiters: 20,
           dieselPricePerLiter: 91.35,
           billType: "GST",
-          gstPercentage: 18,
+          taxId: taxOf(t, "gst-18"),
           billNumber: `GST-${uniq()}`,
         }),
       ),
@@ -64,15 +64,15 @@ describe("buildBillWorkbook", () => {
     expect(typeof preview.subtotal).toBe("number");
 
     const cells = texts(buildBillWorkbook(preview));
-    expect(cells).toContain("Hiring Of Test JCB (TST-1)");
+    expect(cells).toContain("Hiring Of Test JCB Machine (TST-1)");
     expect(cells).toContain("Bucket Hours");
-    expect(cells).toContain(formatCurrency(6601.38)); // 5.5 x 1200.25 = 6601.375 -> half up
-    expect(cells).toContain(formatCurrency(1800)); // breaker 2 x 900
+    expect(cells).toContain("6,601.38"); // 5.5 x 1200.25 = 6601.375 -> half up
+    expect(cells).toContain("1,800.00"); // breaker 2 x 900
     expect(cells).toContain("CGST (9%)");
-    expect(cells).toContain(`+ ${formatCurrency(778.63)}`);
-    expect(cells).toContain(`+ ${formatCurrency(778.62)}`);
-    expect(cells).toContain(`- ${formatCurrency(1827)}`);
-    expect(cells).toContain(formatCurrency(8381.63));
+    expect(cells).toContain("778.63");
+    expect(cells).toContain("778.62");
+    expect(cells).toContain("- 1,827.00");
+    expect(cells).toContain("8,381.63");
   });
 
   it("prints a normal bill's lines, charges and total", async () => {
@@ -82,9 +82,9 @@ describe("buildBillWorkbook", () => {
     expect(preview.items[0]).toMatchObject({ hours: 10, ratePerHour: 1000, amount: 10000 });
 
     const cells = texts(buildBillWorkbook(preview));
-    expect(cells).toContain("Transportation");
+    expect(cells).toContain("Transportation Charges");
     expect(cells).toContain("Discount");
-    expect(cells).toContain(formatCurrency(10049.5));
+    expect(cells).toContain("10,049.50");
   });
 });
 

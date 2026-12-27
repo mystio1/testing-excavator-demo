@@ -193,6 +193,35 @@ describe("site analysis totals (owner scenario)", () => {
     await db.excavator.updateMany({ where: { businessId: t.businessId }, data: { status: "IDLE", currentSiteId: null } });
   });
 
+  it("lists sites with our machines working first, then partly completed, completed last, across pages", async () => {
+    const own = await createTenant("site-order");
+    try {
+      await db.site.deleteMany({ where: { businessId: own.businessId } });
+      const site = (name: string, status: string) => db.site.create({ data: { businessId: own.businessId, name, status } });
+      await site("A done", "COMPLETED");
+      await site("B hold", "ON_HOLD");
+      await site("C ongoing", "ACTIVE");
+      await site("D partial", "PARTIAL");
+      const pinned = await site("F working", "COMPLETED");
+      const onJob = await site("E job", "ACTIVE");
+      await db.excavator.update({ where: { id: own.excavatorId }, data: { status: "WORKING", currentSiteId: pinned.id } });
+      await db.workSession.create({
+        data: {
+          businessId: own.businessId, excavatorId: own.excavatorId, customerId: own.customerId, operatorId: own.operatorId,
+          siteId: onJob.id, startDate: new Date("2026-10-01"), startHourMeter: 1, status: "ACTIVE",
+        },
+      });
+      const names = async (page: number) => (await listSites(own.businessId, { page, pageSize: 3 })).sites.map((s) => s.name);
+      expect(await names(1)).toEqual(["E job", "F working", "D partial"]);
+      expect(await names(2)).toEqual(["C ongoing", "B hold", "A done"]);
+      // A machine that has stopped no longer lifts its site.
+      await db.excavator.update({ where: { id: own.excavatorId }, data: { status: "IDLE" } });
+      expect(await names(1)).toEqual(["D partial", "C ongoing", "E job"]);
+    } finally {
+      await cleanupTenant(own.businessId);
+    }
+  });
+
   it("tenant isolation: another business sees nothing and gets null (404)", async () => {
     expect(await getSiteAnalysis(other.businessId, sc.siteId)).toBeNull();
     expect(await listDailyReadings(other.businessId, sc.siteId, {})).toBeNull();

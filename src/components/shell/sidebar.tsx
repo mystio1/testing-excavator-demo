@@ -32,11 +32,11 @@ export function Sidebar({ businessName }: { businessName: string }) {
   return (
     <aside
       className={cn(
-        "sticky top-0 hidden h-screen shrink-0 flex-col overflow-y-auto border-r border-sidebar-border bg-sidebar transition-[width] duration-250 ease-out md:flex",
+        "sticky top-0 hidden h-screen shrink-0 flex-col overflow-hidden border-r border-sidebar-border bg-sidebar transition-[width] duration-250 ease-out md:flex",
         collapsed ? "w-[76px]" : "w-64",
       )}
     >
-      <div className="flex items-center gap-2.5 border-b border-sidebar-border px-4 py-5">
+      <div className="flex shrink-0 items-center gap-2.5 border-b border-sidebar-border px-4 py-5">
         <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-golden text-primary-foreground shadow-glow-primary">
           <ExcavatorLogo className="size-5" />
         </div>
@@ -56,7 +56,8 @@ export function Sidebar({ businessName }: { businessName: string }) {
         </div>
       )}
 
-      <nav aria-label="Main" className="flex flex-1 flex-col gap-1 p-3">
+      {/* Only the menu scrolls; the name above and the buttons below stay in view. */}
+      <nav aria-label="Main" className="scrollbar-quiet flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-3">
         {NAV_ITEMS.map((item) => {
           const active = isNavItemActive(pathname, item.href);
           const Icon = item.icon;
@@ -68,7 +69,7 @@ export function Sidebar({ businessName }: { businessName: string }) {
               aria-label={collapsed ? item.label : undefined}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "flex items-center gap-3 rounded-xl border-l-[3px] px-3 py-2.5 text-[15px] font-medium transition-all duration-200",
+                "flex shrink-0 items-center gap-3 rounded-xl border-l-[3px] px-3 py-2.5 text-[15px] font-medium transition-all duration-200",
                 collapsed && "justify-center",
                 active
                   ? "border-l-primary bg-primary/10 text-primary-text"
@@ -82,7 +83,7 @@ export function Sidebar({ businessName }: { businessName: string }) {
         })}
       </nav>
 
-      <div className="border-t border-sidebar-border p-3">
+      <div className="flex shrink-0 flex-col gap-1 border-t border-sidebar-border p-3">
         <Link
           href="/settings"
           title={collapsed ? "Settings" : undefined}
@@ -99,9 +100,6 @@ export function Sidebar({ businessName }: { businessName: string }) {
           <Settings className="size-5 shrink-0" />
           {!collapsed && "Settings"}
         </Link>
-      </div>
-
-      <div className="border-t border-sidebar-border p-3">
         <button
           type="button"
           disabled={pending}
@@ -123,7 +121,7 @@ export function Sidebar({ businessName }: { businessName: string }) {
         onClick={toggleCollapsed}
         aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
         aria-expanded={!collapsed}
-        className="flex items-center justify-center gap-2 border-t border-sidebar-border py-2.5 text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+        className="flex shrink-0 items-center justify-center gap-2 border-t border-sidebar-border py-2.5 text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
       >
         <ChevronsLeft className={cn("size-4 transition-transform duration-250", collapsed && "rotate-180")} />
         {!collapsed && <span className="text-xs font-medium">Collapse</span>}

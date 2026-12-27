@@ -32,9 +32,9 @@ export const GET = withApi("dashboard.get", async (req) => {
   const [summary, hoursTrend, revenueTrend, activity, machineHours, paymentCollection, profit, topCustomers, missingRateSites] =
     await Promise.all([
       getDashboardSummary(businessId, range),
-      getMonthlyHoursTrend(businessId),
-      getMonthlyRevenueTrend(businessId),
-      getRecentActivity(businessId, RECENT_ACTIVITY_LIMIT),
+      getMonthlyHoursTrend(businessId, range),
+      getMonthlyRevenueTrend(businessId, range),
+      getRecentActivity(businessId, RECENT_ACTIVITY_LIMIT, range),
       getMachineHoursDetail(businessId, range),
       getPaymentCollectionStatus(businessId, range),
       getProfitOverview(businessId, range),

@@ -134,7 +134,7 @@ export async function readFacts(workflowId: string, businessId: string): Promise
       }
       case "bill.list": {
         const bills = await db.bill.findMany({
-          where: { businessId, status: { in: ["UNPAID", "PARTIAL"] } },
+          where: { businessId, lifecycle: "ISSUED", status: { in: ["UNPAID", "PARTIAL"] } },
           select: { billNumber: true, billDate: true, totalAmount: true, paidAmount: true, customer: { select: { name: true } } },
           take: 500,
         });

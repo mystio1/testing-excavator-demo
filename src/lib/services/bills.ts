@@ -3,12 +3,28 @@ import type { Bill, BillItem, Business, BankAccount, Payment } from "@/generated
 import { db } from "@/lib/db";
 import { fail, type ServiceFailure } from "@/lib/api-error";
 import { recordAudit, type AuditActor } from "@/lib/audit";
-import { Decimal, ZERO, dec, gstSplit, lineAmount, paymentStatus, round2, sum } from "@/lib/money";
+import { effectiveBranding, planOf, premiumFeatures, readBranding, type BillBranding } from "@/lib/bill-themes";
+import { readCustomItems, type BillCustomItem, type CustomItemInput } from "@/lib/custom-items";
+import { isInterState, taxForStates } from "@/lib/indian-states";
+import { NON_GST_SERIES, draftNumber, gstSeries, isDraftNumber, nextNumber, seriesNumber } from "@/lib/services/billNumbers";
+import { BILLABLE_LOGS, billableHours } from "@/lib/services/billableHours";
+import { Decimal, ZERO, dec, lineAmount, paymentStatus, round2, sum } from "@/lib/money";
 import { LEGACY_LIMIT, pageArgs, toPage, type PageParams } from "@/lib/pagination";
 import { isStale, lockBill, lockBusiness, resourceModified, withTx, type Tx } from "@/lib/tx";
+import { NO_BILL_TAX, billTax, checkBillTax, resolveTaxes, type BillTax, type TaxPart, type TaxRef } from "@/lib/services/taxes";
+import { readOtherTools, type DirectTool } from "@/lib/direct-tools";
+import { savedTaxValue, savedTaxes, type TaxLine, type TaxSnapshot } from "@/lib/tax";
 import type { GenerateBillInput, GenerateSummaryBillInput, UpdateBillInput } from "@/lib/validation/bill";
 import type { GenerateDirectBillInput } from "@/lib/validation/directBill";
 import type { BillPreviewData } from "@/components/bill/bill-preview";
+
+export type LetterheadCustomer = {
+  name: string;
+  address: string | null;
+  mobile: string | null;
+  gstin: string | null;
+  state: string | null;
+};
 
 export type BillLetterhead = {
   businessName: string;
@@ -21,6 +37,14 @@ export type BillLetterhead = {
   logoRightUrl: string | null;
   signatureUrl: string | null;
   accentColor: string;
+  // Absent on bills made before these existed.
+  businessState?: string | null;
+  upiId?: string | null;
+  terms?: string | null;
+  /** The payment QR, only on bills that print it. */
+  paymentQrUrl?: string | null;
+  /** The customer as they were when the bill was made. */
+  customer?: LetterheadCustomer | null;
   bankAccount: {
     label: string;
     accountHolderName: string;
@@ -30,8 +54,6 @@ export type BillLetterhead = {
     branch: string | null;
   } | null;
 };
-
-const NON_GST_PREFIX = "NG-";
 
 /** Largest value a NUMERIC(14,2) money column can hold. */
 const MAX_TOTAL = dec("999999999999.99");
@@ -45,6 +67,7 @@ const BILL_NUMBER_TAKEN_MESSAGE = "That bill number is already used — pick a d
 // Billing work that was already completed for such a customer from the work-record list is still allowed, so
 // old work does not get stuck unbillable (there is no "restore customer" action).
 const ARCHIVED_CUSTOMER_MESSAGE = "This customer was removed. Choose another customer.";
+const CANCELLED_MESSAGE = "This bill was cancelled, so it can't be changed.";
 const ARCHIVED_BANK_ACCOUNT_MESSAGE = "That bank account was removed. Choose another one or none.";
 
 // ---------------------------------------------------------------------------
@@ -159,7 +182,9 @@ async function checkDailyBillLimit(tx: Tx, businessId: string, maxBillsPerDay: n
   return null;
 }
 
-export function buildLetterhead(business: Business, bankAccount: BankAccount | null): BillLetterhead {
+type CustomerDetails = { name: string; address: string | null; mobile: string | null; gstNumber: string | null; state: string | null };
+
+export function buildLetterhead(business: Business, bankAccount: BankAccount | null, customer?: CustomerDetails, showQr = false): BillLetterhead {
   return {
     businessName: business.name,
     ownerName: business.ownerName,
@@ -171,6 +196,13 @@ export function buildLetterhead(business: Business, bankAccount: BankAccount | n
     logoRightUrl: business.logoRightUrl,
     signatureUrl: business.signatureUrl,
     accentColor: business.billAccentColor,
+    businessState: business.state,
+    upiId: business.upiId,
+    terms: business.billTerms,
+    ...(showQr && business.paymentQrUrl ? { paymentQrUrl: business.paymentQrUrl } : {}),
+    ...(customer
+      ? { customer: { name: customer.name, address: customer.address, mobile: customer.mobile, gstin: customer.gstNumber, state: customer.state } }
+      : {}),
     bankAccount: bankAccount
       ? {
           label: bankAccount.label,
@@ -184,11 +216,8 @@ export function buildLetterhead(business: Business, bankAccount: BankAccount | n
   };
 }
 
-function formatNonGstNumber(prefix: string, n: number) {
-  return `${prefix}${String(n).padStart(4, "0")}`;
-}
-
-/** Reserves the next Non-GST bill number unless the owner typed one in
+/** Reserves the next bill number of the bill's series (NG- for Non-GST, one series per financial
+ * year for GST) unless the owner typed one in
  * manually (e.g. to match a physical bill book) — a manual entry is used
  * as-is and never advances the sequence, so the next auto number picks up
  * where it left off. Shared by every create flow.
@@ -202,20 +231,11 @@ async function resolveBillNumber(
   businessId: string,
   billType: string,
   manualBillNumber: string | undefined,
+  billDate: Date,
 ): Promise<string | null> {
-  if (billType !== "NON_GST") return manualBillNumber ?? "";
   if (manualBillNumber) return manualBillNumber;
-
-  for (let attempt = 0; attempt < 50; attempt++) {
-    const seq = await tx.billNumberSequence.upsert({
-      where: { businessId_type: { businessId, type: "NON_GST" } },
-      create: { businessId, type: "NON_GST", prefix: NON_GST_PREFIX, lastNumber: 1 },
-      update: { lastNumber: { increment: 1 } },
-    });
-    const candidate = formatNonGstNumber(seq.prefix, seq.lastNumber);
-    if (!(await billNumberTaken(tx, businessId, candidate))) return candidate;
-  }
-  return null;
+  const series = billType === "GST" ? gstSeries(billDate) : NON_GST_SERIES;
+  return nextNumber(tx, businessId, series, (n) => billNumberTaken(tx, businessId, n));
 }
 
 async function billNumberTaken(tx: Tx, businessId: string, billNumber: string, exceptBillId?: string) {
@@ -233,6 +253,9 @@ type ChargeInput = {
   bucketCharge: number;
   breakerCharge: number;
   discount: number;
+  deductTransport?: boolean;
+  deductFuel?: boolean;
+  deductExtra?: boolean;
 };
 
 /** Money typed into a form is rounded to paise once, up front, so the stored
@@ -240,10 +263,17 @@ type ChargeInput = {
  * normalBillTotals) so tests/unit/money-property.test.ts can check the server
  * against the client preview. */
 export function readCharges(input: ChargeInput) {
+  const transportCharges = round2(input.transportCharges);
+  const fuelCharges = round2(input.fuelCharges);
+  const extraCharges = round2(input.extraCharges);
   return {
-    transportCharges: round2(input.transportCharges),
-    fuelCharges: round2(input.fuelCharges),
-    extraCharges: round2(input.extraCharges),
+    transportCharges,
+    fuelCharges,
+    extraCharges,
+    // Only a charge that exists can be deducted.
+    deductTransport: !!input.deductTransport && !transportCharges.isZero(),
+    deductFuel: !!input.deductFuel && !fuelCharges.isZero(),
+    deductExtra: !!input.deductExtra && !extraCharges.isZero(),
     bucketCharge: round2(input.bucketCharge),
     breakerCharge: round2(input.breakerCharge),
     discount: round2(input.discount),
@@ -266,40 +296,146 @@ export function readDiesel(input: DieselInput) {
   };
 }
 
-function gstRate(billType: string, gstPercentage: number | undefined | null) {
-  return billType === "GST" && gstPercentage != null ? round2(gstPercentage) : null;
+type Charges = ReturnType<typeof readCharges>;
+
+/** The charges added to the bill. */
+const addedCharges = (c: Charges) => [
+  c.deductTransport ? ZERO : c.transportCharges,
+  c.deductFuel ? ZERO : c.fuelCharges,
+  c.deductExtra ? ZERO : c.extraCharges,
+  c.bucketCharge,
+  c.breakerCharge,
+];
+
+/** The charges the owner ticked "Deduct from total" on: like the diesel
+ * advance they are never taxed and come off after tax. */
+const deductedCharges = (c: Charges) =>
+  sum([
+    c.deductTransport ? c.transportCharges : ZERO,
+    c.deductFuel ? c.fuelCharges : ZERO,
+    c.deductExtra ? c.extraCharges : ZERO,
+  ]);
+
+/** Added charges − discount: the part of a bill taxed by its "Tax on charges". */
+const netCharges = (c: Charges) => sum(addedCharges(c)).minus(c.discount);
+
+type AppliedTax = { bill: BillTax; itemTaxes: (TaxSnapshot | null)[]; chargesTax: TaxSnapshot | null };
+
+/** The tax on a bill, looked up and worked out on the server. `items` are the
+ * taxed lines; `charges` is left out when the bill has none. */
+export async function applyTax(
+  tx: Tx,
+  businessId: string,
+  input: { billType: string; taxId?: TaxRef; chargesTaxId?: TaxRef },
+  items: { taxId?: TaxRef; amount: Decimal }[],
+  charges: Decimal | null,
+  saved?: TaxSnapshot[],
+  /** Other state = IGST, same state = CGST + SGST; null = not known, use the tax as chosen. */
+  interState: boolean | null = null,
+): Promise<AppliedTax | ServiceFailure> {
+  if (input.billType !== "GST") return { bill: NO_BILL_TAX, itemTaxes: items.map(() => null), chargesTax: null };
+  const refs = items.map((i) => (i.taxId === undefined ? input.taxId : i.taxId));
+  // Charges follow the first line's tax unless one was chosen for them.
+  const chargesRef = input.chargesTaxId === undefined ? refs[0] : input.chargesTaxId;
+  const resolved = await resolveTaxes(tx, businessId, charges ? [...refs, chargesRef] : refs, saved);
+  if (isFailure(resolved)) return resolved;
+  const taxes = resolved.map((t) => t && taxForStates(t, interState));
+  const itemTaxes = taxes.slice(0, items.length);
+  const chargesTax = charges ? taxes[items.length] : null;
+  const parts: TaxPart[] = items.map((i, n) => ({ tax: itemTaxes[n], amount: i.amount }));
+  if (charges) parts.push({ tax: chargesTax, amount: charges });
+  const bill = billTax(parts);
+  return checkBillTax(parts, bill) ?? { bill, itemTaxes, chargesTax };
 }
 
-/** subtotal + charges − discount, GST on that, and the grand total. Exact
+/** null for "no added charges and no discount", so they need no tax. */
+const taxedCharges = (c: Charges) =>
+  [...addedCharges(c), c.discount].some((v) => !v.isZero()) ? netCharges(c) : null;
+
+export const jsonOrNull = (value: object | null) => (value === null ? Prisma.DbNull : (value as Prisma.InputJsonValue));
+
+/** The tax columns of a Bill row. */
+const taxColumns = ({ bill, chargesTax }: AppliedTax) => ({
+  gstPercentage: bill.gstPercentage,
+  cgst: bill.cgst,
+  sgst: bill.sgst,
+  igst: bill.igst,
+  taxLines: jsonOrNull(bill.taxLines),
+  chargesTax: jsonOrNull(chargesTax),
+});
+
+/** subtotal + added charges − discount, the tax on that, and the grand total
+ * (after the diesel advance and any deducted charges). Exact
  * decimal arithmetic, ROUND_HALF_UP to 2 dp (see src/lib/money.ts). */
 export function normalBillTotals(
   subtotal: Decimal,
-  charges: ReturnType<typeof readCharges>,
-  billType: string,
-  gstPercentage: number | undefined | null,
+  charges: Charges,
+  tax: Decimal,
   /** Diesel supplied by the customer, taken off AFTER tax — it is a payment
    * against the bill, not a reduction of what is being taxed. */
   dieselAdvance: Decimal = ZERO,
 ) {
-  const taxable = sum([
-    subtotal,
-    charges.transportCharges,
-    charges.fuelCharges,
-    charges.extraCharges,
-    charges.bucketCharge,
-    charges.breakerCharge,
-  ]).minus(charges.discount);
-  const rate = gstRate(billType, gstPercentage);
-  const gst = rate ? gstSplit(taxable, rate) : null;
-  const total = round2(taxable.plus(gst?.tax ?? ZERO).minus(dieselAdvance));
-  return { taxable, cgst: gst?.cgst ?? null, sgst: gst?.sgst ?? null, total };
+  const taxable = subtotal.plus(netCharges(charges));
+  return { taxable, total: round2(taxable.plus(tax).minus(dieselAdvance).minus(deductedCharges(charges))) };
+}
+
+/** Rounds the total to a whole rupee when the bill asks for it, keeping the difference to print. */
+export function roundTotal(total: Decimal, roundToRupee: boolean) {
+  const rounded = roundToRupee ? total.toDecimalPlaces(0, Decimal.ROUND_HALF_UP) : total;
+  return { total: rounded, roundToRupee, roundOff: rounded.minus(total) };
+}
+
+/** Lines that are not machine hours: qty x rate, rounded to paise like every other line. */
+export function buildCustomLines(items: CustomItemInput[]) {
+  const lines = items.map(({ taxId, ...i }) => {
+    const qty = round2(i.qty);
+    const rate = round2(i.rate);
+    return { taxId, amount: lineAmount(qty, rate), stored: { ...i, qty: qty.toNumber(), rate: rate.toNumber() } };
+  });
+  return { lines, total: sum(lines.map((l) => l.amount)) };
+}
+
+/** The custom-item columns of a Bill; `taxes` are the taxes worked out for the same lines. */
+export const customColumns = (custom: ReturnType<typeof buildCustomLines>, taxes: (TaxSnapshot | null)[]) => ({
+  customItems: jsonOrNull(
+    custom.lines.length
+      ? custom.lines.map((l, i): BillCustomItem => ({ ...l.stored, amount: l.amount.toNumber(), tax: taxes[i] ?? null }))
+      : null,
+  ),
+  customTotal: custom.total,
+});
+
+const DAY_MS = 86_400_000;
+
+/** What every new bill gets besides its money: draft or issued, when it is due, how it looks. */
+/** The owner's tick on the form; an app that does not send it gets the choice saved in Settings. */
+const wantsQr = (business: Business, input: { billType: string; showQr?: boolean }) =>
+  input.showQr ?? (business.paymentQrUrl !== null && (input.billType === "GST" ? business.qrOnGst : business.qrOnNonGst));
+
+function newBillColumns(
+  business: Business,
+  customer: { paymentTermsDays: number | null },
+  input: { draft?: boolean; dueDate?: string | null; billDate: string; billType: string; showQr?: boolean },
+) {
+  const branding = readBranding(business.billBranding);
+  return {
+    showQr: wantsQr(business, input),
+    lifecycle: input.draft ? "DRAFT" : "ISSUED",
+    issuedAt: input.draft ? null : new Date(),
+    dueDate: input.dueDate
+      ? new Date(input.dueDate)
+      : customer.paymentTermsDays != null && input.dueDate === undefined
+        ? new Date(new Date(input.billDate).getTime() + customer.paymentTermsDays * DAY_MS)
+        : null,
+    branding: jsonOrNull(branding && effectiveBranding(branding, planOf(business.plan))),
+  };
 }
 
 /** A bill can never total less than zero (the database refuses it too) nor
  * more than the column holds. */
-function checkTotal(total: Decimal): ServiceFailure | null {
+export function checkTotal(total: Decimal): ServiceFailure | null {
   if (total.lt(0)) {
-    return fail("VALIDATION_FAILED", "The bill total can't be negative — the discount or diesel advance is larger than the charges");
+    return fail("VALIDATION_FAILED", "The bill total can't be negative — the discount, diesel advance or deducted charges are larger than the bill");
   }
   if (total.gt(MAX_TOTAL)) return fail("VALIDATION_FAILED", "The bill total is too large");
   return null;
@@ -386,7 +522,8 @@ export async function listUnbilledWorkSessions(
     // long-running customer's history is a latent memory/latency problem.
     take: UNBILLED_CAP,
     include: {
-      excavator: { select: { id: true, name: true, machineNumber: true } },
+      excavator: { select: { id: true, name: true, machineNumber: true, minimumHours: true, hourlyRates: true } },
+      dailyLogs: BILLABLE_LOGS,
       site: { select: {
         name: true, bucketRate: true, breakerRate: true,
         rateHistory: {
@@ -406,7 +543,7 @@ export async function previewNextNonGstBillNumber(businessId: string) {
     where: { businessId_type: { businessId, type: "NON_GST" } },
   });
   const next = (seq?.lastNumber ?? 0) + 1;
-  return formatNonGstNumber(seq?.prefix ?? NON_GST_PREFIX, next);
+  return seriesNumber(seq?.prefix ?? NON_GST_SERIES.prefix, next);
 }
 
 // ---------------------------------------------------------------------------
@@ -430,7 +567,7 @@ export async function createBill(
     const ids = [...new Set(input.workSessionIds)];
     await lockWorkSessions(tx, businessId, ids);
 
-    const [business, sessions, bankAccount] = await Promise.all([
+    const [business, sessions, bankAccount, customer] = await Promise.all([
       tx.business.findUniqueOrThrow({ where: { id: businessId } }),
       tx.workSession.findMany({
         where: {
@@ -441,11 +578,12 @@ export async function createBill(
           billItems: { none: {} },
         },
         orderBy: [{ startDate: "asc" }, { id: "asc" }],
-        include: { excavator: true, site: { select: { name: true } } },
+        include: { excavator: true, site: { select: { name: true } }, dailyLogs: BILLABLE_LOGS },
       }),
       input.bankAccountId
         ? tx.bankAccount.findFirst({ where: { id: input.bankAccountId, businessId } })
         : Promise.resolve(null),
+      tx.customer.findFirst({ where: { id: input.customerId, businessId } }),
     ]);
 
     if (bankAccount?.isArchived) return fail("CONFLICT", ARCHIVED_BANK_ACCOUNT_MESSAGE);
@@ -480,17 +618,23 @@ export async function createBill(
       const value = price?.ratePerHour ?? input.ratePerHour;
       if (!attachment || !value || value < 0.01) return fail("CONFLICT", "Every record needs a tool and rate.");
       const rate = round2(value);
-      const hours = round2(session.totalHours);
-      lines.push({ session, hours, attachment, rate, amount: lineAmount(hours, rate) });
+      const { hours, worked } = billableHours(session.totalHours, session.dailyLogs, session.excavator.minimumHours);
+      lines.push({ session, hours, worked, attachment, rate, taxId: price?.taxId, amount: lineAmount(hours, rate) });
     }
-    const subtotal = sum(lines.map((l) => l.amount));
+    // Every selected record was found under this customer, so the customer exists.
+    if (!customer) return fail("NOT_FOUND", "Customer not found");
+    const custom = buildCustomLines(input.customItems ?? []);
+    const subtotal = sum(lines.map((l) => l.amount)).plus(custom.total);
     const charges = readCharges(input);
     const diesel = readDiesel(input);
-    const totals = normalBillTotals(subtotal, charges, input.billType, input.gstPercentage, diesel.dieselAdvance);
+    const taxed = [...lines, ...custom.lines];
+    const tax = await applyTax(tx, businessId, input, taxed, taxedCharges(charges), undefined, isInterState(business.state, customer.state));
+    if (isFailure(tax)) return tax;
+    const totals = roundTotal(normalBillTotals(subtotal, charges, tax.bill.tax, diesel.dieselAdvance).total, !!input.roundToRupee);
     const totalFailure = checkTotal(totals.total);
     if (totalFailure) return totalFailure;
 
-    const billNumber = await reserveBillNumber(tx, businessId, input.billType, input.billNumber);
+    const billNumber = await reserveBillNumber(tx, businessId, input.billType, input.billNumber, new Date(input.billDate), input.draft);
     if (typeof billNumber !== "string") return billNumber;
 
     return persistNewBill(
@@ -507,17 +651,19 @@ export async function createBill(
         subtotal,
         ...charges,
         ...diesel,
-        gstPercentage: gstRate(input.billType, input.gstPercentage),
-        cgst: totals.cgst,
-        sgst: totals.sgst,
-        igst: null,
+        ...taxColumns(tax),
         buyerGstin: input.buyerGstin || null,
+        ...customColumns(custom, tax.itemTaxes.slice(lines.length)),
         totalAmount: totals.total,
+        roundToRupee: totals.roundToRupee,
+        roundOff: totals.roundOff,
+        ...newBillColumns(business, customer, input),
         notes: input.notes || null,
         showCustomerPhone: input.showCustomerPhone,
-        letterhead: buildLetterhead(business, bankAccount) as object,
+        letterhead: buildLetterhead(business, bankAccount, customer, wantsQr(business, input)) as object,
         items: {
-          create: lines.map((l) => ({
+          create: lines.map((l, i) => ({
+            tax: jsonOrNull(tax.itemTaxes[i]),
             excavatorId: l.session.excavatorId,
             workSessionId: l.session.id,
             siteName: input.siteName || l.session.site.name,
@@ -525,6 +671,7 @@ export async function createBill(
             fromDate: l.session.startDate,
             toDate: l.session.endDate ?? l.session.startDate,
             hours: l.hours,
+            workedHours: l.worked,
             ratePerHour: l.rate,
             amount: l.amount,
           })),
@@ -544,14 +691,14 @@ async function reserveBillNumber(
   businessId: string,
   billType: string,
   manualBillNumber: string | undefined,
+  billDate: Date,
+  draft = false,
 ): Promise<string | ServiceFailure> {
-  if (manualBillNumber || billType !== "NON_GST") {
-    const requested = manualBillNumber ?? "";
-    if (requested && (await billNumberTaken(tx, businessId, requested))) {
-      return fail("BILL_NUMBER_TAKEN", BILL_NUMBER_TAKEN_MESSAGE);
-    }
+  if (manualBillNumber && (await billNumberTaken(tx, businessId, manualBillNumber))) {
+    return fail("BILL_NUMBER_TAKEN", BILL_NUMBER_TAKEN_MESSAGE);
   }
-  const resolved = await resolveBillNumber(tx, businessId, billType, manualBillNumber);
+  if (draft && !manualBillNumber) return draftNumber();
+  const resolved = await resolveBillNumber(tx, businessId, billType, manualBillNumber, billDate);
   if (resolved === null) return fail("BILL_NUMBER_TAKEN", "Could not find a free bill number — enter one manually");
   return resolved;
 }
@@ -564,7 +711,8 @@ export async function createSummaryBill(
   businessId: string,
   actor: AuditActor,
   input: GenerateSummaryBillInput,
-  opts?: { tx?: Tx },
+  /** `savedTaxes`: taxes already fixed elsewhere (a quotation) that this bill may use as they are. */
+  opts?: { tx?: Tx; savedTaxes?: TaxSnapshot[] },
 ) {
   return atomic(opts?.tx, async (tx) => {
     const [business, bankAccount, machines, customer] = await Promise.all([
@@ -576,7 +724,7 @@ export async function createSummaryBill(
         where: { businessId, id: { in: input.items.map((i) => i.excavatorId) } },
         select: { id: true },
       }),
-      tx.customer.findFirst({ where: { id: input.customerId, businessId }, select: { id: true, isArchived: true } }),
+      tx.customer.findFirst({ where: { id: input.customerId, businessId } }),
     ]);
 
     if (!customer) return fail("NOT_FOUND", "Customer not found");
@@ -592,14 +740,18 @@ export async function createSummaryBill(
     }
 
     const items = buildSummaryLines(input.items);
-    const subtotal = sum(items.map((i) => i.amount));
+    const custom = buildCustomLines(input.customItems ?? []);
+    const subtotal = sum(items.map((i) => i.amount)).plus(custom.total);
     const charges = readCharges(input);
     const diesel = readDiesel(input);
-    const totals = normalBillTotals(subtotal, charges, input.billType, input.gstPercentage, diesel.dieselAdvance);
+    const taxed = [...items.map((l, i) => ({ taxId: input.items[i].taxId, amount: l.amount })), ...custom.lines];
+    const tax = await applyTax(tx, businessId, input, taxed, taxedCharges(charges), opts?.savedTaxes, isInterState(business.state, customer.state));
+    if (isFailure(tax)) return tax;
+    const totals = roundTotal(normalBillTotals(subtotal, charges, tax.bill.tax, diesel.dieselAdvance).total, !!input.roundToRupee);
     const totalFailure = checkTotal(totals.total);
     if (totalFailure) return totalFailure;
 
-    const billNumber = await reserveBillNumber(tx, businessId, input.billType, input.billNumber);
+    const billNumber = await reserveBillNumber(tx, businessId, input.billType, input.billNumber, new Date(input.billDate), input.draft);
     if (typeof billNumber !== "string") return billNumber;
 
     return persistNewBill(
@@ -616,16 +768,19 @@ export async function createSummaryBill(
         subtotal,
         ...charges,
         ...diesel,
-        gstPercentage: gstRate(input.billType, input.gstPercentage),
-        cgst: totals.cgst,
-        sgst: totals.sgst,
-        igst: null,
+        ...taxColumns(tax),
         buyerGstin: input.buyerGstin || null,
+        ...customColumns(custom, tax.itemTaxes.slice(items.length)),
         totalAmount: totals.total,
+        roundToRupee: totals.roundToRupee,
+        roundOff: totals.roundOff,
+        ...newBillColumns(business, customer, input),
         notes: input.notes || null,
         showCustomerPhone: input.showCustomerPhone,
-        letterhead: buildLetterhead(business, bankAccount) as object,
-        items: { create: items },
+        kind: input.kind ?? "EXCAVATOR",
+        siteName: input.siteName || null,
+        letterhead: buildLetterhead(business, bankAccount, customer, wantsQr(business, input)) as object,
+        items: { create: items.map((l, i) => ({ ...l, tax: jsonOrNull(tax.itemTaxes[i]) })) },
       },
       "summary",
     );
@@ -640,9 +795,9 @@ function directBillAmounts(
     bucketRate: number;
     breakerHours: number;
     breakerRate: number;
+    otherTools?: DirectTool[];
     transportCharges: number;
-    billType: string;
-    gstPercentage?: number;
+    deductTransport?: boolean;
   } & DieselInput,
 ) {
   const bucketHours = round2(input.bucketHours);
@@ -651,27 +806,36 @@ function directBillAmounts(
   const breakerRate = round2(input.breakerRate);
   const { dieselLiters, dieselPricePerLiter, dieselAdvance } = readDiesel(input);
   const transportCharges = round2(input.transportCharges);
+  const deductTransport = !!input.deductTransport && !transportCharges.isZero();
 
-  const subtotal = round2(lineAmount(bucketHours, bucketRate).plus(lineAmount(breakerHours, breakerRate)));
-  const taxable = round2(subtotal.plus(transportCharges));
-  const rate = gstRate(input.billType, input.gstPercentage);
-  const gst = rate ? gstSplit(taxable, rate) : null;
-  const total = round2(taxable.plus(gst?.tax ?? ZERO).minus(dieselAdvance));
+  const otherTools = (input.otherTools ?? []).map((t) => ({
+    name: t.name,
+    hours: round2(t.hours).toNumber(),
+    rate: round2(t.rate).toNumber(),
+  }));
+
+  const subtotal = sum([
+    lineAmount(bucketHours, bucketRate),
+    lineAmount(breakerHours, breakerRate),
+    ...otherTools.map((t) => lineAmount(t.hours, t.rate)),
+  ]);
+  const taxable = round2(subtotal.plus(deductTransport ? ZERO : transportCharges));
 
   return {
     bucketHours,
     bucketRate,
     breakerHours,
     breakerRate,
+    otherTools: jsonOrNull(otherTools.length ? otherTools : null),
     dieselLiters,
     dieselPricePerLiter,
     dieselAdvance,
     transportCharges,
+    deductTransport,
     subtotal,
     taxable,
-    cgst: gst?.cgst ?? null,
-    sgst: gst?.sgst ?? null,
-    total,
+    totalWith: (tax: Decimal) =>
+      round2(taxable.plus(tax).minus(dieselAdvance).minus(deductTransport ? transportCharges : ZERO)),
   };
 }
 
@@ -694,7 +858,7 @@ export async function createDirectBill(
         ? tx.bankAccount.findFirst({ where: { id: input.bankAccountId, businessId } })
         : Promise.resolve(null),
       // A direct bill used to accept ANY customer id; scope it to the tenant.
-      tx.customer.findFirst({ where: { id: input.customerId, businessId }, select: { id: true, isArchived: true } }),
+      tx.customer.findFirst({ where: { id: input.customerId, businessId } }),
     ]);
 
     if (!customer) return fail("NOT_FOUND", "Customer not found");
@@ -707,12 +871,16 @@ export async function createDirectBill(
 
     const amounts = directBillAmounts(input);
     if (amounts.taxable.lte(0)) {
-      return fail("VALIDATION_FAILED", "Enter bucket hours, breaker hours, or transport charges");
+      return fail("VALIDATION_FAILED", "Enter hours for a tool, or transport charges");
     }
-    const totalFailure = checkTotal(amounts.total);
+    // One tax for the whole direct bill, transport included.
+    const tax = await applyTax(tx, businessId, input, [{ amount: amounts.taxable }], null, undefined, isInterState(business.state, customer.state));
+    if (isFailure(tax)) return tax;
+    const { total, ...rounding } = roundTotal(amounts.totalWith(tax.bill.tax), !!input.roundToRupee);
+    const totalFailure = checkTotal(total);
     if (totalFailure) return totalFailure;
 
-    const billNumber = await reserveBillNumber(tx, businessId, input.billType, input.billNumber);
+    const billNumber = await reserveBillNumber(tx, businessId, input.billType, input.billNumber, new Date(input.billDate), input.draft);
     if (typeof billNumber !== "string") return billNumber;
 
     return persistNewBill(
@@ -728,12 +896,12 @@ export async function createDirectBill(
         billDate: new Date(input.billDate),
         subtotal: amounts.subtotal,
         transportCharges: amounts.transportCharges,
-        gstPercentage: gstRate(input.billType, input.gstPercentage),
-        cgst: amounts.cgst,
-        sgst: amounts.sgst,
-        igst: null,
+        deductTransport: amounts.deductTransport,
+        ...taxColumns(tax),
         buyerGstin: input.buyerGstin || null,
-        totalAmount: amounts.total,
+        totalAmount: total,
+        ...rounding,
+        ...newBillColumns(business, customer, input),
         notes: input.notes || null,
         showCustomerPhone: input.showCustomerPhone,
         isDirect: true,
@@ -744,10 +912,13 @@ export async function createDirectBill(
         bucketRate: amounts.bucketRate,
         breakerHours: amounts.breakerHours,
         breakerRate: amounts.breakerRate,
+        otherTools: amounts.otherTools,
+        startMeter: input.startMeter,
+        endMeter: input.endMeter,
         dieselLiters: amounts.dieselLiters,
         dieselPricePerLiter: amounts.dieselPricePerLiter,
         dieselAdvance: amounts.dieselAdvance,
-        letterhead: buildLetterhead(business, bankAccount) as object,
+        letterhead: buildLetterhead(business, bankAccount, customer, wantsQr(business, input)) as object,
       },
       "direct",
     );
@@ -779,6 +950,7 @@ export async function updateBill(
     const bill = await lockOwnedBill(tx, businessId, id);
     if (!bill) return fail("NOT_FOUND", "Bill not found");
     if (isStale(bill.version, input.expectedVersion)) return resourceModified("bill");
+    if (bill.lifecycle === "CANCELLED") return fail("CONFLICT", CANCELLED_MESSAGE);
 
     const [items, paid, bankAccount, customer] = await Promise.all([
       tx.billItem.findMany({ where: { billId: bill.id } }),
@@ -786,7 +958,7 @@ export async function updateBill(
       input.bankAccountId
         ? tx.bankAccount.findFirst({ where: { id: input.bankAccountId, businessId } })
         : Promise.resolve(null),
-      tx.customer.findFirst({ where: { id: input.customerId, businessId }, select: { id: true, isArchived: true } }),
+      tx.customer.findFirst({ where: { id: input.customerId, businessId } }),
     ]);
     if (!customer) return fail("NOT_FOUND", "Customer not found");
     // A bill that already belongs to an archived customer / uses an archived bank account may keep it
@@ -803,7 +975,10 @@ export async function updateBill(
     // reopens. Bills left alone keep whatever they were generated with — the
     // freeze still protects history, an edit is a deliberate re-issue.
     const business = await tx.business.findUniqueOrThrow({ where: { id: businessId } });
-    const letterhead = buildLetterhead(business, bankAccount) as object;
+    const showQr = input.showQr ?? bill.showQr;
+    const letterhead = buildLetterhead(business, bankAccount, customer, showQr) as object;
+    const interState = isInterState(business.state, customer.state);
+    const roundToRupee = input.roundToRupee ?? bill.roundToRupee;
     const letterheadChanged = JSON.stringify(letterhead) !== JSON.stringify(bill.letterhead);
 
     const common = {
@@ -812,14 +987,18 @@ export async function updateBill(
       customerId: input.customerId,
       bankAccountId: bankAccount?.id ?? null,
       billDate: new Date(input.billDate),
-      gstPercentage: gstRate(input.billType, input.gstPercentage),
       buyerGstin: input.buyerGstin || null,
       notes: input.notes || null,
       showCustomerPhone: input.showCustomerPhone,
-      igst: null,
       letterhead,
+      showQr,
+      siteName: input.siteName === undefined ? undefined : input.siteName || null,
+      // undefined (an app that does not send it) keeps the saved one; null clears it.
+      dueDate: input.dueDate === undefined ? undefined : input.dueDate ? new Date(input.dueDate) : null,
     } satisfies Prisma.BillUncheckedUpdateInput;
 
+    // Taxes already on this bill may stay on it exactly as they were saved.
+    const saved = savedTaxes({ ...bill, items });
     let money: Prisma.BillUncheckedUpdateInput;
     let total: Decimal;
     let itemsWrite: Omit<Prisma.BillItemUncheckedCreateInput, "billId">[] | null = null;
@@ -834,8 +1013,15 @@ export async function updateBill(
       const machine = await tx.excavator.findFirst({ where: { id: input.excavatorId, businessId }, select: { id: true } });
       if (!machine) return fail("NOT_FOUND", "Machine not found");
 
-      const amounts = directBillAmounts(input);
-      total = amounts.total;
+      const amounts = directBillAmounts({
+        ...input,
+        otherTools: input.otherTools ?? readOtherTools(bill.otherTools),
+        deductTransport: input.deductTransport ?? bill.deductTransport,
+      });
+      const tax = await applyTax(tx, businessId, input, [{ amount: amounts.taxable }], null, saved, interState);
+      if (isFailure(tax)) return tax;
+      const rounded = roundTotal(amounts.totalWith(tax.bill.tax), roundToRupee);
+      total = rounded.total;
       money = {
         excavatorId: input.excavatorId,
         fromDate: new Date(input.fromDate),
@@ -844,18 +1030,28 @@ export async function updateBill(
         bucketRate: amounts.bucketRate,
         breakerHours: amounts.breakerHours,
         breakerRate: amounts.breakerRate,
+        otherTools: amounts.otherTools,
+        // undefined (an app that does not send them) leaves the saved readings.
+        startMeter: input.startMeter,
+        endMeter: input.endMeter,
         dieselLiters: amounts.dieselLiters,
         dieselPricePerLiter: amounts.dieselPricePerLiter,
         dieselAdvance: amounts.dieselAdvance,
         transportCharges: amounts.transportCharges,
+        deductTransport: amounts.deductTransport,
         subtotal: amounts.subtotal,
-        cgst: amounts.cgst,
-        sgst: amounts.sgst,
-        totalAmount: amounts.total,
+        ...taxColumns(tax),
+        totalAmount: total,
+        roundToRupee,
+        roundOff: rounded.roundOff,
       };
     } else {
-      const inputItems = input.items;
-      if (!inputItems || inputItems.length === 0) return fail("VALIDATION_FAILED", "A bill needs at least one row");
+      const inputItems = input.items ?? [];
+      // Left out by an app that does not know them: the bill keeps the ones it has.
+      const customInput =
+        input.customItems ??
+        readCustomItems(bill.customItems).map((i) => ({ ...i, taxId: input.billType === "GST" ? (i.tax ? savedTaxValue(i.tax) : null) : undefined }));
+      if (inputItems.length === 0 && customInput.length === 0) return fail("VALIDATION_FAILED", "A bill needs at least one row");
       const machines = await tx.excavator.findMany({
         where: { businessId, id: { in: inputItems.map((i) => i.excavatorId) } },
         select: { id: true },
@@ -870,26 +1066,47 @@ export async function updateBill(
       // unique index): if a payload repeats a line id, only the first keeps it.
       const linked = new Set<string>();
       const lines = buildSummaryLines(inputItems);
+      const custom = buildCustomLines(customInput.map(({ description, qty, unit, rate, taxId, date, from, to }) => ({ description, qty, unit, rate, taxId, date, from, to })));
+      const charges = readCharges({
+        ...input,
+        deductTransport: input.deductTransport ?? bill.deductTransport,
+        deductFuel: input.deductFuel ?? bill.deductFuel,
+        deductExtra: input.deductExtra ?? bill.deductExtra,
+      });
+      const tax = await applyTax(
+        tx,
+        businessId,
+        input,
+        [...lines.map((l, i) => ({ taxId: inputItems[i].taxId, amount: l.amount })), ...custom.lines],
+        taxedCharges(charges),
+        saved,
+        interState,
+      );
+      if (isFailure(tax)) return tax;
       itemsWrite = lines.map((line, idx) => {
         const lineId = inputItems[idx]?.id;
         const keep = lineId ? existing.get(lineId)?.workSessionId : null;
         const workSessionId = keep && !linked.has(keep) ? keep : null;
         if (workSessionId) linked.add(workSessionId);
-        return { ...line, workSessionId };
+        // The "minimum hours applied" note stays only while the billed hours are untouched.
+        const before = lineId ? existing.get(lineId) : undefined;
+        const workedHours = before?.workedHours && before.hours.equals(line.hours) ? before.workedHours : null;
+        return { ...line, workSessionId, workedHours, tax: jsonOrNull(tax.itemTaxes[idx]) };
       });
 
-      const charges = readCharges(input);
       const diesel = readDiesel(input);
-      const subtotal = sum(lines.map((l) => l.amount));
-      const totals = normalBillTotals(subtotal, charges, input.billType, input.gstPercentage, diesel.dieselAdvance);
+      const subtotal = sum(lines.map((l) => l.amount)).plus(custom.total);
+      const totals = roundTotal(normalBillTotals(subtotal, charges, tax.bill.tax, diesel.dieselAdvance).total, roundToRupee);
       total = totals.total;
       money = {
         ...charges,
         ...diesel,
         subtotal,
-        cgst: totals.cgst,
-        sgst: totals.sgst,
+        ...customColumns(custom, tax.itemTaxes.slice(lines.length)),
+        ...taxColumns(tax),
         totalAmount: totals.total,
+        roundToRupee,
+        roundOff: totals.roundOff,
       };
     }
 
@@ -972,8 +1189,144 @@ export async function deleteBill(
       reason: opts?.reason,
       details: { billNumber: bill.billNumber },
     });
+    // A quotation turned into this bill can be turned into a bill again.
+    await tx.quotation.updateMany({ where: { convertedBillId: bill.id, businessId }, data: { status: "ACCEPTED", convertedBillId: null } });
     await tx.bill.delete({ where: { id: bill.id } });
     return { success: true } as const;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Draft -> issued -> cancelled, and the look of a bill
+// ---------------------------------------------------------------------------
+
+/** Turns a draft into a real bill: gives it its number, the latest business details and the look new
+ * bills get. Nothing about its money changes. */
+export async function issueBill(
+  businessId: string,
+  actor: AuditActor,
+  id: string,
+  input: { expectedVersion?: number },
+  opts?: { tx?: Tx },
+) {
+  return atomic(opts?.tx, async (tx) => {
+    const bill = await lockOwnedBill(tx, businessId, id);
+    if (!bill) return fail("NOT_FOUND", "Bill not found");
+    if (isStale(bill.version, input.expectedVersion)) return resourceModified("bill");
+    if (bill.lifecycle !== "DRAFT") return fail("CONFLICT", bill.lifecycle === "ISSUED" ? "This bill is already issued." : CANCELLED_MESSAGE);
+
+    const [business, bankAccount, customer] = await Promise.all([
+      tx.business.findUniqueOrThrow({ where: { id: businessId } }),
+      bill.bankAccountId ? tx.bankAccount.findFirst({ where: { id: bill.bankAccountId, businessId } }) : null,
+      tx.customer.findFirstOrThrow({ where: { id: bill.customerId, businessId } }),
+    ]);
+    let billNumber = bill.billNumber;
+    if (isDraftNumber(billNumber)) {
+      const next = await reserveBillNumber(tx, businessId, bill.billType, undefined, bill.billDate);
+      if (typeof next !== "string") return next;
+      billNumber = next;
+    }
+    const branding = readBranding(bill.branding) ?? readBranding(business.billBranding);
+    const updated = await tx.bill.update({
+      where: { id: bill.id },
+      data: {
+        billNumber,
+        lifecycle: "ISSUED",
+        issuedAt: new Date(),
+        letterhead: buildLetterhead(business, bankAccount, customer, bill.showQr) as object,
+        branding: jsonOrNull(branding && effectiveBranding(branding, planOf(business.plan))),
+        version: { increment: 1 },
+      },
+    });
+    await recordAudit(tx, {
+      businessId, actor, action: "bill.issue", entityType: "Bill", entityId: bill.id,
+      before: { lifecycle: bill.lifecycle, billNumber: bill.billNumber },
+      after: { lifecycle: updated.lifecycle, billNumber },
+      details: { billNumber, totalAmount: bill.totalAmount },
+    });
+    return { id: bill.id, version: updated.version, billNumber } as const;
+  });
+}
+
+/** Cancels an issued bill. It keeps its number and stays readable, but counts nowhere, and the work
+ * it covered can be billed again. Money already received has to be moved or removed first. */
+export async function cancelBill(
+  businessId: string,
+  actor: AuditActor,
+  id: string,
+  input: { expectedVersion?: number; reason: string },
+  opts?: { tx?: Tx },
+) {
+  return atomic(opts?.tx, async (tx) => {
+    const bill = await lockOwnedBill(tx, businessId, id);
+    if (!bill) return fail("NOT_FOUND", "Bill not found");
+    if (isStale(bill.version, input.expectedVersion)) return resourceModified("bill");
+    if (bill.lifecycle === "DRAFT") return fail("CONFLICT", "A draft can be deleted instead of cancelled.");
+    if (bill.lifecycle === "CANCELLED") return fail("CONFLICT", "This bill is already cancelled.");
+    if ((await tx.payment.count({ where: { billId: bill.id } })) > 0) {
+      return fail("CONFLICT", "This bill has payments. Delete them first, then cancel the bill.");
+    }
+    const items = await tx.billItem.findMany({ where: { billId: bill.id } });
+    await tx.billItem.updateMany({ where: { billId: bill.id }, data: { workSessionId: null } });
+    const updated = await tx.bill.update({
+      where: { id: bill.id },
+      data: { lifecycle: "CANCELLED", cancelledAt: new Date(), cancelReason: input.reason, version: { increment: 1 } },
+    });
+    await recordAudit(tx, {
+      businessId, actor, action: "bill.cancel", entityType: "Bill", entityId: bill.id,
+      before: billSnapshot(bill, items),
+      after: { lifecycle: updated.lifecycle },
+      reason: input.reason,
+      details: { billNumber: bill.billNumber, releasedWorkSessions: items.map((i) => i.workSessionId).filter(Boolean) },
+    });
+    return { id: bill.id, version: updated.version } as const;
+  });
+}
+
+/** null, or why this plan may not save this look. */
+export function premiumProblem(branding: BillBranding, plan: unknown): ServiceFailure | null {
+  const used = planOf(plan) === "premium" ? [] : premiumFeatures(branding);
+  return used.length ? fail("PREMIUM_REQUIRED", `Please upgrade your plan to use ${used.join(", ")}.`) : null;
+}
+
+/** "Change theme" on a bill: only how it looks. The logo, signature and tagline are taken from
+ * Settings again; number, customer, items, tax and total are never touched. With `allFuture` the
+ * same look is also saved for new bills. */
+export async function setBillBranding(
+  businessId: string,
+  actor: AuditActor,
+  id: string,
+  input: { branding: BillBranding; allFuture: boolean; expectedVersion?: number },
+  opts?: { tx?: Tx },
+) {
+  return atomic(opts?.tx, async (tx) => {
+    // Business before bill: the order every other writer of both uses.
+    if (input.allFuture) await lockBusiness(tx, businessId);
+    const bill = await lockOwnedBill(tx, businessId, id);
+    if (!bill) return fail("NOT_FOUND", "Bill not found");
+    if (isStale(bill.version, input.expectedVersion)) return resourceModified("bill");
+    if (bill.lifecycle === "CANCELLED") return fail("CONFLICT", CANCELLED_MESSAGE);
+    const business = await tx.business.findUniqueOrThrow({ where: { id: businessId } });
+    const problem = premiumProblem(input.branding, business.plan);
+    if (problem) return problem;
+
+    const { logoLeftUrl, logoRightUrl, signatureUrl, billTagline: businessTagline } = business;
+    const updated = await tx.bill.update({
+      where: { id: bill.id },
+      data: {
+        branding: input.branding,
+        letterhead: { ...(bill.letterhead as object), logoLeftUrl, logoRightUrl, signatureUrl, businessTagline },
+        version: { increment: 1 },
+      },
+    });
+    if (input.allFuture) await tx.business.update({ where: { id: businessId }, data: { billBranding: input.branding } });
+    await recordAudit(tx, {
+      businessId, actor, action: "bill.branding.update", entityType: "Bill", entityId: bill.id,
+      before: { branding: bill.branding },
+      after: { branding: input.branding },
+      details: { billNumber: bill.billNumber, allFuture: input.allFuture },
+    });
+    return { id: bill.id, version: updated.version } as const;
   });
 }
 
@@ -987,6 +1340,7 @@ export async function deleteBill(
 export type BillListFilters = {
   customerId?: string;
   isDirect?: boolean;
+  lifecycle?: "DRAFT" | "ISSUED" | "CANCELLED";
   from?: string;
   to?: string;
   /** Free-text search: bill number, customer, machine, site, or an exact amount. */
@@ -1035,6 +1389,7 @@ export async function listBills(
       businessId,
       ...(filters?.customerId ? { customerId: filters.customerId } : {}),
       ...(filters?.isDirect !== undefined ? { isDirect: filters.isDirect } : {}),
+      ...(filters?.lifecycle ? { lifecycle: filters.lifecycle } : {}),
       ...(Object.keys(billDate).length > 0 ? { billDate } : {}),
       ...(filters?.q?.trim() ? { AND: searchWhere(filters.q) } : {}),
     },
@@ -1104,6 +1459,35 @@ export async function getBillDetail(businessId: string, id: string) {
   return bill;
 }
 
+/** From the logged work behind a bill: the hour-meter range (when it is one machine) and the
+ * customer's signature. */
+export async function getBillWork(businessId: string, bill: { items: { workSessionId: string | null }[] }) {
+  const ids = bill.items.map((i) => i.workSessionId).filter((v): v is string => !!v);
+  if (ids.length === 0) return {};
+  const [sessions, signature] = await Promise.all([
+    db.workSession.findMany({
+      where: { id: { in: ids }, businessId },
+      orderBy: { startDate: "asc" },
+      select: { excavatorId: true, startHourMeter: true, endHourMeter: true },
+    }),
+    db.workAttachment.findFirst({
+      where: { workSessionId: { in: ids }, businessId, kind: "SIGNATURE" },
+      orderBy: { createdAt: "desc" },
+      select: { dataUrl: true, workSession: { select: { signedBy: true, signedAt: true } } },
+    }),
+  ]);
+  const oneMachine = new Set(sessions.map((s) => s.excavatorId)).size === 1;
+  const ends = sessions.map((s) => s.endHourMeter).filter((v): v is number => v != null);
+  return {
+    ...(oneMachine && ends.length
+      ? { workStartMeter: Math.min(...sessions.map((s) => s.startHourMeter)), workEndMeter: Math.max(...ends) }
+      : {}),
+    customerSignature: signature
+      ? { imageUrl: signature.dataUrl, signedBy: signature.workSession.signedBy ?? "", signedAt: signature.workSession.signedAt }
+      : null,
+  };
+}
+
 const toNum = (value: Decimal | null | undefined) => (value == null ? null : value.toNumber());
 const toNumOr0 = (value: Decimal) => value.toNumber();
 
@@ -1112,13 +1496,24 @@ const toNumOr0 = (value: Decimal) => value.toNumber();
  * Decimal money becomes plain numbers: BillPreviewData is number-typed because
  * the client, the Excel export and print all consume it. */
 export function toBillPreviewData(bill: NonNullable<Awaited<ReturnType<typeof getBillDetail>>>): BillPreviewData {
+  const letterhead = bill.letterhead as unknown as BillLetterhead;
   return {
     billNumber: bill.billNumber,
     billType: bill.billType,
     billDate: bill.billDate,
-    customerName: bill.customer.name,
-    customerAddress: bill.customer.address,
-    customerMobile: bill.customer.mobile,
+    siteName: bill.siteName,
+    lifecycle: bill.lifecycle as BillPreviewData["lifecycle"],
+    kind: bill.kind as BillPreviewData["kind"],
+    dueDate: bill.dueDate,
+    paidAmount: toNumOr0(bill.paidAmount),
+    customItems: readCustomItems(bill.customItems),
+    roundOff: toNumOr0(bill.roundOff),
+    branding: readBranding(bill.branding),
+    // The copy made with the bill; older bills have none and show the customer as they are now.
+    customerName: letterhead.customer?.name ?? bill.customer.name,
+    customerAddress: letterhead.customer ? letterhead.customer.address : bill.customer.address,
+    customerMobile: letterhead.customer ? letterhead.customer.mobile : bill.customer.mobile,
+    customerState: letterhead.customer ? letterhead.customer.state : bill.customer.state,
     showCustomerPhone: bill.showCustomerPhone,
     buyerGstin: bill.buyerGstin,
     items: bill.items.map((item) => ({
@@ -1129,13 +1524,18 @@ export function toBillPreviewData(bill: NonNullable<Awaited<ReturnType<typeof ge
       fromDate: item.fromDate,
       toDate: item.toDate,
       hours: toNumOr0(item.hours),
+      workedHours: toNum(item.workedHours),
       ratePerHour: toNumOr0(item.ratePerHour),
       amount: toNumOr0(item.amount),
+      taxName: (item.tax as TaxSnapshot | null)?.name ?? null,
     })),
     subtotal: toNumOr0(bill.subtotal),
     transportCharges: toNumOr0(bill.transportCharges),
     fuelCharges: toNumOr0(bill.fuelCharges),
     extraCharges: toNumOr0(bill.extraCharges),
+    deductTransport: bill.deductTransport,
+    deductFuel: bill.deductFuel,
+    deductExtra: bill.deductExtra,
     bucketCharge: toNumOr0(bill.bucketCharge),
     breakerCharge: toNumOr0(bill.breakerCharge),
     discount: toNumOr0(bill.discount),
@@ -1143,9 +1543,10 @@ export function toBillPreviewData(bill: NonNullable<Awaited<ReturnType<typeof ge
     cgst: toNum(bill.cgst),
     sgst: toNum(bill.sgst),
     igst: toNum(bill.igst),
+    taxLines: bill.taxLines as TaxLine[] | null,
     totalAmount: toNumOr0(bill.totalAmount),
     notes: bill.notes,
-    letterhead: bill.letterhead as unknown as BillLetterhead,
+    letterhead,
     isDirect: bill.isDirect,
     excavatorName: bill.excavator?.name,
     machineNumber: bill.excavator?.machineNumber,
@@ -1155,6 +1556,9 @@ export function toBillPreviewData(bill: NonNullable<Awaited<ReturnType<typeof ge
     bucketRate: toNum(bill.bucketRate),
     breakerHours: toNum(bill.breakerHours),
     breakerRate: toNum(bill.breakerRate),
+    otherTools: readOtherTools(bill.otherTools),
+    startMeter: toNum(bill.startMeter),
+    endMeter: toNum(bill.endMeter),
     dieselLiters: toNum(bill.dieselLiters),
     dieselPricePerLiter: toNum(bill.dieselPricePerLiter),
     dieselAdvance: toNum(bill.dieselAdvance),
@@ -1179,12 +1583,15 @@ function exceedsBalance(remaining: Decimal) {
 export async function addPayment(
   businessId: string,
   actor: AuditActor,
-  input: { billId: string; amount: number; date: string; method?: string; notes?: string },
+  input: { billId: string; amount: number; date: string; method?: string; reference?: string; notes?: string },
   opts?: { tx?: Tx },
 ) {
   return atomic(opts?.tx, async (tx) => {
     const bill = await lockOwnedBill(tx, businessId, input.billId);
     if (!bill) return fail("NOT_FOUND", "Bill not found");
+    if (bill.lifecycle !== "ISSUED") {
+      return fail("CONFLICT", bill.lifecycle === "DRAFT" ? "Issue this bill before recording a payment." : CANCELLED_MESSAGE);
+    }
 
     const amount = round2(input.amount);
     if (amount.lte(0)) return fail("VALIDATION_FAILED", "Enter an amount greater than 0");
@@ -1201,6 +1608,7 @@ export async function addPayment(
         amount,
         date: new Date(input.date),
         method: input.method || null,
+        reference: input.reference || null,
         notes: input.notes || null,
       },
     });
@@ -1239,6 +1647,8 @@ export async function updatePayment(
     amount: number;
     date: string;
     method?: string;
+    /** Left out by an app that does not know it: keeps the saved one. */
+    reference?: string;
     notes?: string;
     expectedVersion?: number;
     reason?: string;
@@ -1266,6 +1676,7 @@ export async function updatePayment(
         amount,
         date: new Date(input.date),
         method: input.method || null,
+        reference: input.reference === undefined ? undefined : input.reference || null,
         notes: input.notes || null,
         version: { increment: 1 },
       },

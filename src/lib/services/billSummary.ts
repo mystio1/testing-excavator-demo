@@ -1,5 +1,6 @@
 import { db } from "@/lib/db";
 import { dec, lineAmount, round2, sum } from "@/lib/money";
+import { directTools } from "@/lib/direct-tools";
 import type { getBillDetail } from "@/lib/services/bills";
 import type { SummaryRow } from "@/components/bill/summary-rows";
 
@@ -17,7 +18,7 @@ const day = (d: Date) => d.toISOString().slice(0, 10);
  *    Each day's amount is hours x the line's rate, and the last day takes any paisa of rounding so
  *    the days sum to the line's amount exactly;
  *  - a Summary-bill line (no work record) is one row, as entered;
- *  - a Direct bill is a Bucket row and a Breaker row for its period.
+ *  - a Direct bill is one row per tool for its period.
  * Start / Stop are the hour-meter readings where recorded; Diesel is the litres recorded that day.
  */
 export async function getBillSummaryRows(businessId: string, bill: Bill): Promise<SummaryRow[]> {
@@ -26,20 +27,16 @@ export async function getBillSummaryRows(businessId: string, bill: Bill): Promis
     const from = bill.fromDate ? day(bill.fromDate) : day(bill.billDate);
     const to = bill.toDate ? day(bill.toDate) : from;
     const rows: SummaryRow[] = [];
-    for (const [type, hours, rate] of [
-      ["Bucket", bill.bucketHours, bill.bucketRate],
-      ["Breaker", bill.breakerHours, bill.breakerRate],
-    ] as const) {
-      if (!hours || dec(hours).lte(0)) continue;
+    for (const { name: type, hours, rate } of directTools(bill)) {
       rows.push({
         date: from,
         toDate: to !== from ? to : null,
         machine: name,
         start: null,
         stop: null,
-        hours: dec(hours).toNumber(),
-        rate: dec(rate ?? 0).toNumber(),
-        amount: lineAmount(hours, rate ?? 0).toNumber(),
+        hours: hours,
+        rate,
+        amount: lineAmount(hours, rate).toNumber(),
         type,
         diesel: null,
       });

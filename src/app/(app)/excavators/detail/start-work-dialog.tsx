@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useSWRConfig } from "swr";
+import { MeterCorrectionCheckbox, StartReadingInput } from "@/components/start-reading";
 import { Play, Plus } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
 import { useApiForm } from "@/lib/use-api-form";
@@ -61,6 +62,9 @@ export function StartWorkDialog({
   const today = todayLocal();
   const [open, setOpen] = useState(false);
   const [toolError, setToolError] = useState<string | null>(null);
+  // Follows the machine's last reading until the owner says the meter shows something else.
+  const [corrected, setCorrected] = useState(false);
+  const [typedStart, setTypedStart] = useState<string | null>(null);
 
   /**
    * Derived, not copied.
@@ -105,6 +109,7 @@ export function StartWorkDialog({
       siteName: fd.get("siteName"),
       startDate: fd.get("startDate"),
       startHourMeter: Number(fd.get("startHourMeter")),
+      meterCorrected: corrected || undefined,
       attachment: fd.get("attachment"),
     });
     if (ok) {
@@ -118,6 +123,9 @@ export function StartWorkDialog({
       setSiteName(defaultSiteName ?? "");
       setCustomerOverride(null);
       setToolError(null);
+      setCorrected(false);
+      setTypedStart(null);
+      void mutate(`/api/excavators/${excavatorId}`);
       // Opening the form is the moment the list matters: ask again for one that
       // failed, instead of waiting for the owner to reload the whole app.
       if (customersStatus?.error) customersStatus.retry();
@@ -233,16 +241,22 @@ export function StartWorkDialog({
                 <Label htmlFor="startHourMeter" className="text-base">
                   Starting Hour Meter
                 </Label>
-                <Input
+                <StartReadingInput
                   id="startHourMeter"
                   data-agent-id="startHourMeter"
                   name="startHourMeter"
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  defaultValue={currentHourMeter}
+                  locked={!corrected}
+                  value={typedStart ?? String(currentHourMeter)}
+                  onChange={(e) => setTypedStart(e.target.value)}
                   required
-                  className="h-12 text-base"
+                />
+                <p className="text-sm text-muted-foreground">Last reading of this machine: {currentHourMeter}</p>
+                <MeterCorrectionCheckbox
+                  checked={corrected}
+                  onChange={(v) => {
+                    setCorrected(v);
+                    setTypedStart(null);
+                  }}
                 />
               </div>
 

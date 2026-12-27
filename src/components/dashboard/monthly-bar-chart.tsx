@@ -40,6 +40,7 @@ export function MonthlyBarChart({
           axisLine={false}
           tickLine={false}
           tick={{ fontSize: 12, fill: "var(--muted-foreground)" }}
+          minTickGap={16}
         />
         <Tooltip
           cursor={{ stroke: "var(--primary)", strokeWidth: 1, strokeDasharray: "3 3" }}
@@ -58,6 +59,7 @@ export function MonthlyBarChart({
           stroke="var(--primary)"
           strokeWidth={2.5}
           fill={`url(#${gradientId})`}
+          dot={data.length === 1 ? { r: 4, fill: "var(--primary)", stroke: "none" } : false}
           activeDot={{ r: 4, fill: "var(--primary)", stroke: "var(--card)", strokeWidth: 2 }}
         />
       </AreaChart>

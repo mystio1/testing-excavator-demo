@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/lib/db";
-import { cleanupTenant, createTenant, fakeRequest, type TestTenant } from "../helpers/tenant";
+import { cleanupTenant, createTenant, setMeter, fakeRequest, type TestTenant } from "../helpers/tenant";
 
 /**
  * Operator-portal and work-request routes: the standard error contract on
@@ -115,16 +115,17 @@ describe("operator portal routes", () => {
   it("start / end / edit keep their { request } response shape and string-coerced readings still work", async () => {
     await post(assignRoute, `/api/excavators/${t.excavatorId}/assign-operator`, { operatorId: t.operatorId }, idCtx(t.excavatorId));
 
+    await setMeter(t.excavatorId, 50.5);
     const started = await post(portalStart, "/api/operator/work/start", { startHourMeter: "50.5", siteName: "Gamma", startDate: "2026-10-01", attachment: "Bucket" });
     expect(started.status).toBe(200);
     const { request } = await started.json();
     expect(request).toMatchObject({ status: "ACTIVE", startHourMeter: 50.5, siteName: "Gamma", operatorId: t.operatorId });
 
-    const edited = await post(portalEdit, "/api/operator/work/edit", { requestId: request.id, startHourMeter: 51, attachment: "Bucket" });
+    const edited = await post(portalEdit, "/api/operator/work/edit", { requestId: request.id, startHourMeter: "50.5", attachment: "Breaker" });
     expect(edited.status).toBe(200);
-    expect((await edited.json()).request.startHourMeter).toBe(51);
+    expect((await edited.json()).request).toMatchObject({ startHourMeter: 50.5, attachment: "Breaker" });
 
-    const tooLow = await post(portalEnd, "/api/operator/work/end", { requestId: request.id, endHourMeter: 51 });
+    const tooLow = await post(portalEnd, "/api/operator/work/end", { requestId: request.id, endHourMeter: 50.5 });
     expect(tooLow.status).toBe(422);
     expect((await tooLow.json()).code).toBe("VALIDATION_FAILED");
 
@@ -150,6 +151,7 @@ describe("operator portal routes", () => {
       "activeSession",
       "excavator",
       "latestEndMeter",
+      "monthlyReading", // added with month-end readings; older installs ignore it
       "openRequests",
       "operatorLang",
       "recentRequests",
@@ -161,6 +163,9 @@ describe("operator portal routes", () => {
 describe("work-request review routes", () => {
   async function pending() {
     await post(assignRoute, `/api/excavators/${t.excavatorId}/assign-operator`, { operatorId: t.operatorId }, idCtx(t.excavatorId));
+    // Each case is its own job: whatever an earlier one left open is out of the way.
+    await db.operatorWorkRequest.updateMany({ where: { businessId: t.businessId, status: { in: ["ACTIVE", "PENDING"] } }, data: { status: "REJECTED" } });
+    await setMeter(t.excavatorId, 100);
     const { request } = await (await post(portalStart, "/api/operator/work/start", { startHourMeter: 100, startDate: "2026-10-01", attachment: "Bucket" })).json();
     await post(portalEnd, "/api/operator/work/end", { requestId: request.id, endHourMeter: 106.25 });
     return request.id as string;
@@ -191,8 +196,9 @@ describe("work-request review routes", () => {
   });
 
   it("the request id comes from the URL, never the body", async () => {
-    const id = await pending();
     const decoy = await pending();
+    const id = await pending();
+    await db.operatorWorkRequest.update({ where: { id: decoy }, data: { status: "PENDING" } });
     const res = await post(approveRoute, `/api/work-requests/${id}/approve`, approveBody({ requestId: decoy }), idCtx(id));
     expect(res.status).toBe(200);
     expect((await db.operatorWorkRequest.findUniqueOrThrow({ where: { id } })).status).toBe("APPROVED");

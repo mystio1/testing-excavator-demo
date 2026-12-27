@@ -1,6 +1,7 @@
 import { hiresFor, hireTotal } from "./monthly";
 import { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
+import { LIVE_BILL } from "@/lib/services/billLifecycle";
 import { ApiHttpError } from "@/lib/api-error";
 import { dec, round2 } from "@/lib/money";
 import { BILL_PAID_FRACTION_SQL, getCustomerBillTotals, type BillTotals } from "@/lib/services/financials";
@@ -14,11 +15,14 @@ import { BILL_PAID_FRACTION_SQL, getCustomerBillTotals, type BillTotals } from "
  * WORK ENTRIES (single source of truth, built in SQL by `entriesCte`)
  *   - every APPROVED DailyWorkLog (PENDING / REJECTED never count). A DIESEL_ONLY log counts its
  *     diesel and 0 hours.
- *   - every WorkSession that has NO daily logs at all (operator job flow) = ONE entry dated
- *     session.startDate with hours = totalHours, attachment = session.attachment, diesel =
- *     session.dieselLiters. (A running job with 0 hours and no diesel is skipped.)
- *     Sessions WITH logs are counted only through their logs, so session-level diesel (which is
- *     rolled up from the logs) is never added twice.
+ *   - every WorkSession with NO work reading (operator job flow, or a job stopped on the meter whose
+ *     only entries are diesel-only or rejected: it is billed on its totalHours) = ONE entry dated
+ *     session.startDate with hours = totalHours, attachment = session.attachment. (A running job with
+ *     0 hours and no diesel is skipped.) Sessions WITH work readings count their hours only through
+ *     those, once approved.
+ *   - diesel entered on the job itself (Stop Work, or an edit of the job): session.dieselLiters less
+ *     what its approved logs already carry, so the litres rolled up from the logs are never added
+ *     twice. On a job with work readings it is an entry of 0 hours on the diesel date.
  *
  * WORK TYPE: attachment containing "bucket" -> BUCKET, "breaker"/"brekar" -> BREAKER (the
  * AttachmentPicker values are Bucket / Breaker / Chaining); anything else (Chaining, empty) ->
@@ -94,8 +98,21 @@ export function parseRange(from?: string, to?: string) {
 const money = (v: unknown) => round2(dec(v as string | number | null)).toNumber();
 const num = (v: unknown) => Math.round(Number(v ?? 0) * 100) / 100;
 
+/** `own.diesel`: litres entered on the job itself (alias `s`), not on one of its approved logs. */
+const OWN_DIESEL = Prisma.sql`
+      CROSS JOIN LATERAL (
+        SELECT GREATEST(round(COALESCE(s."dieselLiters", 0)::numeric, 2) - COALESCE((
+          SELECT round(sum(dl."dieselLiters")::numeric, 2) FROM "DailyWorkLog" dl
+          WHERE s."dieselLiters" > 0 AND dl."workSessionId" = s.id AND dl.status = 'APPROVED'), 0), 0) AS diesel
+      ) own`;
+/** The job's hours come from its readings (approved, or still waiting), not from its own totalHours. */
+const HAS_READINGS = Prisma.sql`EXISTS (
+          SELECT 1 FROM "DailyWorkLog" dl WHERE dl."workSessionId" = s.id AND dl.status IN ('APPROVED', 'PENDING') AND dl.kind = 'WORK')`;
+/** The day diesel entered on a job with readings belongs to. */
+const DIESEL_DAY = Prisma.sql`COALESCE(s."dieselDate", s."endDate", s."startDate")`;
+
 /** Everything up to and including `val`: one row per work entry with its type and valuation. */
-function entriesCte(scope: Scope): Prisma.Sql {
+export function entriesCte(scope: Scope): Prisma.Sql {
   const b = scope.businessId;
   const siteCond = scope.siteCond ? Prisma.sql`AND ${scope.siteCond}` : Prisma.empty;
   const machineCond = scope.excavatorId ? Prisma.sql`AND s."excavatorId" = ${scope.excavatorId}` : Prisma.empty;
@@ -117,13 +134,26 @@ function entriesCte(scope: Scope): Prisma.Sql {
       UNION ALL
       SELECT s.id, 'SESSION'::text, s.id, s."siteId", s."excavatorId", s."operatorId",
              s."customerId", NULL, s."startDate", s."startHourMeter", s."endHourMeter",
-             round(s."totalHours"::numeric, 2), s.attachment,
-             round(COALESCE(s."dieselLiters", 0)::numeric, 2), s."remainingDieselLiters", s."createdAt", s.notes
+             round(s."totalHours"::numeric, 2), s.attachment, own.diesel,
+             -- a tank reading copied up from a log stays with that log
+             (CASE WHEN own.diesel > 0 OR COALESCE(s."dieselLiters", 0) = 0 THEN s."remainingDieselLiters" END),
+             s."createdAt", s.notes
       FROM "WorkSession" s
       JOIN "Site" st ON st.id = s."siteId"
+      ${OWN_DIESEL}
       WHERE s."businessId" = ${b} AND st."businessId" = ${b}
-        AND NOT EXISTS (SELECT 1 FROM "DailyWorkLog" dl WHERE dl."workSessionId" = s.id)
-        AND NOT (s.status = 'ACTIVE' AND s."totalHours" = 0 AND COALESCE(s."dieselLiters", 0) = 0)
+        AND NOT ${HAS_READINGS}
+        AND NOT (s.status = 'ACTIVE' AND s."totalHours" = 0 AND own.diesel = 0)
+        ${siteCond} ${machineCond}
+      UNION ALL
+      SELECT s.id, 'SESSION'::text, s.id, s."siteId", s."excavatorId", s."operatorId",
+             s."customerId", NULL, ${DIESEL_DAY}, NULL, NULL,
+             0, s.attachment, own.diesel, s."remainingDieselLiters", s."updatedAt", s.notes
+      FROM "WorkSession" s
+      JOIN "Site" st ON st.id = s."siteId"
+      ${OWN_DIESEL}
+      WHERE s."businessId" = ${b} AND st."businessId" = ${b}
+        AND s."dieselLiters" > 0 AND own.diesel > 0 AND ${HAS_READINGS}
         ${siteCond} ${machineCond}
     ),
     ent AS (
@@ -165,6 +195,8 @@ function entriesCte(scope: Scope): Prisma.Sql {
       LEFT JOIN "MonthlyHire" mh ON mh."excavatorId" = e."excavatorId" AND mh."businessId" = ${b}
         AND e.date::date BETWEEN mh.start AND COALESCE(mh."end", 'infinity'::date)
       LEFT JOIN "BillItem" bi ON bi."workSessionId" = e."sessionId"
+        -- a draft is not money yet: its work still counts as unbilled
+        AND EXISTS (SELECT 1 FROM "Bill" live WHERE live.id = bi."billId" AND live.lifecycle = 'ISSUED')
       LEFT JOIN "Bill" bl ON bl.id = bi."billId" AND bl."businessId" = ${b}
       LEFT JOIN LATERAL (
         SELECT h.id, h."bucketRate", h."breakerRate"
@@ -365,14 +397,14 @@ export async function getMachineEarnings(businessId: string, period: EarningsPer
       FROM val WHERE date >= ${from}::timestamp AND date < ${until}::timestamp
       GROUP BY 1, 2`),
     db.bill.findMany({
-      where: { businessId, isDirect: true, excavatorId: { not: null }, billDate: { gte: from, lt: until } },
+      where: { businessId, ...LIVE_BILL, isDirect: true, excavatorId: { not: null }, billDate: { gte: from, lt: until } },
       select: { excavatorId: true, totalAmount: true, billDate: true },
     }),
     getMissingRateSites(businessId, { from, until }),
     // Summary-bill rows are not tied to logged work, so the entry engine never sees them:
     // count them for their machine on the bill date.
     db.billItem.findMany({
-      where: { workSessionId: null, bill: { businessId, isDirect: false, billDate: { gte: from, lt: until } } },
+      where: { workSessionId: null, bill: { businessId, ...LIVE_BILL, isDirect: false, billDate: { gte: from, lt: until } } },
       select: { excavatorId: true, amount: true, hours: true, bill: { select: { billDate: true } } },
     }),
     hiresFor(businessId),
@@ -428,6 +460,7 @@ export async function getMachineEarnings(businessId: string, period: EarningsPer
     buckets,
     machines: machines.map((m) => ({
       ...m,
+      monthlyMode: (byMachine.get(m.id) ?? []).some((h) => h.end === null),
       series: buckets.map((b): MachineEarningsPoint => {
         const p = points.get(`${m.id}|${b.key}`);
         return {
@@ -511,6 +544,11 @@ export type RecordedHours = {
   bucket: number;
   breaker: number;
   other: number;
+  /** The part of `other` with a named tool (e.g. Chaining), per tool. */
+  otherTools: { name: string; hours: number }[];
+  /** Hour-meter readings the unbilled work starts and ends on. */
+  startMeter: number | null;
+  endMeter: number | null;
   /** Already on a bill in the window (any type), so not suggested again. */
   billed: number;
   /** Distinct days with unbilled hours. */
@@ -524,17 +562,26 @@ export async function getRecordedHoursForBilling(
   f: { customerId: string; excavatorId: string; from: string; to: string },
 ): Promise<RecordedHours> {
   const { from, to } = parseRange(f.from, f.to);
-  const rows = await db.$queryRaw<AggRow[]>(Prisma.sql`
+  const where = Prisma.sql`"customerId" = ${f.customerId} AND date >= ${from}::timestamp AND date <= ${to}::timestamp`;
+  const [rows, otherTools] = await Promise.all([
+    db.$queryRaw<AggRow[]>(Prisma.sql`
     ${entriesCte({ businessId, excavatorId: f.excavatorId })}
     SELECT
+      min("startMeter") FILTER (WHERE hours > 0 AND NOT billed AND "startMeter" > 0)::float8 AS "startMeter",
+      max("endMeter") FILTER (WHERE hours > 0 AND NOT billed AND "endMeter" > 0)::float8 AS "endMeter",
       COALESCE(sum(hours) FILTER (WHERE NOT billed AND wtype = 'BUCKET'), 0)::float8 AS bucket,
       COALESCE(sum(hours) FILTER (WHERE NOT billed AND wtype = 'BREAKER'), 0)::float8 AS breaker,
       COALESCE(sum(hours) FILTER (WHERE NOT billed AND wtype = 'OTHER'), 0)::float8 AS other,
       COALESCE(sum(hours) FILTER (WHERE billed), 0)::float8 AS billed,
       (count(DISTINCT date::date) FILTER (WHERE hours > 0 AND NOT billed))::int AS days,
       COALESCE(array_agg(DISTINCT "siteId") FILTER (WHERE hours > 0 AND NOT billed), '{}') AS "siteIds"
-    FROM val
-    WHERE "customerId" = ${f.customerId} AND date >= ${from}::timestamp AND date <= ${to}::timestamp`);
+    FROM val WHERE ${where}`),
+    db.$queryRaw<{ name: string; hours: number }[]>(Prisma.sql`
+    ${entriesCte({ businessId, excavatorId: f.excavatorId })}
+    SELECT min(trim(attachment)) AS name, sum(hours)::float8 AS hours
+    FROM val WHERE ${where} AND NOT billed AND hours > 0 AND wtype = 'OTHER' AND trim(COALESCE(attachment, '')) <> ''
+    GROUP BY lower(trim(attachment)) ORDER BY 1`),
+  ]);
   const r = rows[0] ?? {};
   const siteIds = (r.siteIds as string[] | null) ?? [];
   const sites = siteIds.length
@@ -544,6 +591,9 @@ export async function getRecordedHoursForBilling(
     bucket: num(r.bucket),
     breaker: num(r.breaker),
     other: num(r.other),
+    otherTools: otherTools.map((t) => ({ name: t.name, hours: num(t.hours) })),
+    startMeter: r.startMeter == null ? null : num(r.startMeter),
+    endMeter: r.endMeter == null ? null : num(r.endMeter),
     billed: num(r.billed),
     days: Number(r.days ?? 0),
     sites: sites.map((x) => x.name),
@@ -686,7 +736,7 @@ export async function getFleetBySite(businessId: string) {
     if (e.status === "WORKING") entry.working += 1;
     bySite.set(site.id, entry);
   }
-  const sites = [...bySite.values()].sort((a, b) => b.machines.length - a.machines.length || a.siteName.localeCompare(b.siteName));
+  const sites = [...bySite.values()].sort((a, b) => b.working - a.working || b.machines.length - a.machines.length || a.siteName.localeCompare(b.siteName));
   return { sites, unassigned, total: excavators.length };
 }
 
@@ -750,6 +800,7 @@ export async function listSites(businessId: string, f: SiteListFilters = {}) {
   const { from, to } = parseRange(f.from, f.to);
   const cond = siteFilterCond(businessId, f);
 
+  // Sites where our machines are working now first, then partly completed ones, completed ones last.
   const pageRows = await db.$queryRaw<SiteRow[]>(Prisma.sql`
     SELECT st.id, st.name, st.type, st.status, st.address, st."customerId", c.name AS "customerName", st.version,
            st."bucketRate"::text AS "bucketRate", st."breakerRate"::text AS "breakerRate",
@@ -757,7 +808,19 @@ export async function listSites(businessId: string, f: SiteListFilters = {}) {
     FROM "Site" st
     LEFT JOIN "Customer" c ON c.id = st."customerId" AND c."businessId" = ${businessId}
     WHERE ${cond}
-    ORDER BY lower(st.name), st.id
+    ORDER BY CASE
+        WHEN EXISTS (
+          SELECT 1 FROM "Excavator" e
+          WHERE e."businessId" = ${businessId} AND e.status = 'WORKING' AND NOT e."isArchived"
+            AND (e."currentSiteId" = st.id OR EXISTS (
+              SELECT 1 FROM "WorkSession" ws
+              WHERE ws."excavatorId" = e.id AND ws."businessId" = ${businessId} AND ws.status = 'ACTIVE' AND ws."siteId" = st.id))
+        ) THEN 0
+        WHEN st.status = 'PARTIAL' THEN 1
+        WHEN st.status = 'ACTIVE' THEN 2
+        WHEN st.status = 'COMPLETED' THEN 4
+        ELSE 3
+      END, lower(st.name), st.id
     LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`);
   const total = pageRows[0]?.total ?? (page > 1 ? await countSites(businessId, cond) : 0);
   const ids = pageRows.map((r) => r.id);
@@ -1143,11 +1206,13 @@ async function closingBalances(businessId: string, siteId: string, excavatorId?:
       WHERE s."businessId" = ${businessId} AND s."siteId" = ${siteId} AND l.status = 'APPROVED'
         AND l."remainingDieselLiters" IS NOT NULL ${machineCond}
       UNION ALL
-      SELECT s."startDate", s."excavatorId", s.id, s."createdAt", s."remainingDieselLiters"
+      SELECT (CASE WHEN ${HAS_READINGS} THEN ${DIESEL_DAY} ELSE s."startDate" END), s."excavatorId", s.id,
+             (CASE WHEN ${HAS_READINGS} THEN s."updatedAt" ELSE s."createdAt" END), s."remainingDieselLiters"
       FROM "WorkSession" s
+      ${OWN_DIESEL}
       WHERE s."businessId" = ${businessId} AND s."siteId" = ${siteId}
         AND s."remainingDieselLiters" IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM "DailyWorkLog" dl WHERE dl."workSessionId" = s.id)
+        AND (own.diesel > 0 OR (COALESCE(s."dieselLiters", 0) = 0 AND NOT ${HAS_READINGS}))
         ${machineCond}
     )
     SELECT to_char(date::date, 'YYYY-MM-DD') AS day, "excavatorId",

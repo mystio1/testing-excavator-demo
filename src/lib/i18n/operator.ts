@@ -11,6 +11,32 @@ export const OPERATOR_LANG_STORAGE_KEY = "operator-auth-lang";
 type Dict = Record<string, string>;
 
 const en: Dict = {
+  "offline.waiting": "Waiting for network",
+  "offline.notSent": "Not sent",
+  "offline.saved": "Work saved on this phone",
+  "offline.waitingHelp": "Waiting for network to send. It is sent by itself when this app is open and the network is back.",
+  "offline.sending": "Sending...",
+  "offline.sendNow": "Send now",
+  "offline.sentApproval": "Work sent for approval",
+  "offline.sent": "Work sent to your admin",
+  "offline.close": "Close",
+  "offline.lastSaved": "No network. You can still add work. This is the last saved information.",
+  "offline.refused": "This work was not accepted",
+  "offline.retry": "Try again",
+  "offline.remove": "Remove",
+  "offline.removeConfirm": "Remove this entry? It will not be sent to your admin.",
+  "offline.endSaved": "Work ended. Saved on this phone",
+  "offline.savedAt": "Saved",
+  "offline.reading": "Reading",
+  "offline.needNetwork": "No network. Open the app once with network, then you can use it without.",
+  "offline.logoutConfirm": "Some work is not sent yet. It stays on this phone and is sent when you log in here again. Log out?",
+  "offline.logoutFailed": "No network. You can log out when the network is back.",
+  "monthly.title": "Month-End Hour Meter",
+  "monthly.ask": "The month from {from} to {to} is complete. Enter the hour meter reading.",
+  "monthly.previous": "Previous reading",
+  "monthly.reading": "Hour meter reading now",
+  "monthly.save": "Save Reading",
+  "monthly.saving": "Saving...",
   "auth.title": "Operator Portal",
   "auth.tagline": "Excavator Manager",
 
@@ -116,6 +142,7 @@ const en: Dict = {
   "submitReading.hourMeter": "Hour Meter",
   "submitReading.startStopTime": "Start / Stop Time",
   "submitReading.startMeter": "Start Meter",
+  "reading.follows": "Filled in from the last ending reading. If it is wrong, tell your admin.",
   "submitReading.endMeter": "End Meter",
   "submitReading.startTime": "Start Time",
   "submitReading.stopTime": "Stop Time",
@@ -140,7 +167,6 @@ const en: Dict = {
   "dieselOnly.help": "Use this when you took diesel but did no work. Your admin will approve it; hours are not affected.",
   "dieselOnly.litres": "Diesel (L)",
   "dieselOnly.date": "Diesel Date",
-  "dieselOnly.attachment": "Tool Used (Optional)",
   "dieselOnly.note": "Note (Optional)",
   "dieselOnly.submitting": "Submitting...",
   "dieselOnly.submit": "Submit Diesel",
@@ -148,6 +174,32 @@ const en: Dict = {
 };
 
 const hi: Dict = {
+  "offline.waiting": "नेटवर्क का इंतज़ार",
+  "offline.notSent": "भेजा नहीं गया",
+  "offline.saved": "काम इस फ़ोन में सेव हो गया है",
+  "offline.waitingHelp": "भेजने के लिए नेटवर्क का इंतज़ार है। नेटवर्क आने पर ऐप खुला हो तो यह अपने आप चला जाएगा।",
+  "offline.sending": "भेजा जा रहा है...",
+  "offline.sendNow": "अभी भेजें",
+  "offline.sentApproval": "काम मंज़ूरी के लिए भेज दिया गया",
+  "offline.sent": "काम एडमिन को भेज दिया गया",
+  "offline.close": "बंद करें",
+  "offline.lastSaved": "नेटवर्क नहीं है। आप फिर भी काम डाल सकते हैं। यह पिछली सेव की हुई जानकारी है।",
+  "offline.refused": "यह काम स्वीकार नहीं हुआ",
+  "offline.retry": "फिर कोशिश करें",
+  "offline.remove": "हटाएं",
+  "offline.removeConfirm": "यह एंट्री हटाएं? यह एडमिन को नहीं भेजी जाएगी।",
+  "offline.endSaved": "काम खत्म। इस फ़ोन में सेव है",
+  "offline.savedAt": "सेव किया",
+  "offline.reading": "रीडिंग",
+  "offline.needNetwork": "नेटवर्क नहीं है। एक बार नेटवर्क के साथ ऐप खोलें, फिर बिना नेटवर्क के भी चला सकते हैं।",
+  "offline.logoutConfirm": "कुछ काम अभी भेजा नहीं गया है। वह इसी फ़ोन में रहेगा और यहाँ दोबारा लॉग इन करने पर भेजा जाएगा। लॉग आउट करें?",
+  "offline.logoutFailed": "नेटवर्क नहीं है। नेटवर्क आने पर लॉग आउट करें।",
+  "monthly.title": "महीने के अंत की मीटर रीडिंग",
+  "monthly.ask": "{from} से {to} तक का महीना पूरा हो गया है। आवर मीटर की रीडिंग डालें।",
+  "monthly.previous": "पिछली रीडिंग",
+  "monthly.reading": "अभी की आवर मीटर रीडिंग",
+  "monthly.save": "रीडिंग सेव करें",
+  "monthly.saving": "सेव हो रहा है...",
   "auth.title": "ऑपरेटर पोर्टल",
   "auth.tagline": "एक्सकेवेटर मैनेजर",
 
@@ -253,6 +305,7 @@ const hi: Dict = {
   "submitReading.hourMeter": "ऑवर मीटर",
   "submitReading.startStopTime": "शुरू / बंद का समय",
   "submitReading.startMeter": "शुरुआती मीटर",
+  "reading.follows": "पिछली आखिरी रीडिंग से अपने आप भरा गया है। गलत हो तो एडमिन को बताएं।",
   "submitReading.endMeter": "आखिरी मीटर",
   "submitReading.startTime": "शुरू होने का समय",
   "submitReading.stopTime": "बंद होने का समय",
@@ -277,7 +330,6 @@ const hi: Dict = {
   "dieselOnly.help": "जब डीज़ल लिया हो पर काम न हुआ हो तब इसका इस्तेमाल करें। एडमिन इसे मंज़ूर करेंगे; घंटों पर कोई असर नहीं पड़ेगा।",
   "dieselOnly.litres": "डीज़ल (L)",
   "dieselOnly.date": "डीज़ल की तारीख",
-  "dieselOnly.attachment": "इस्तेमाल किया गया औज़ार (वैकल्पिक)",
   "dieselOnly.note": "नोट (वैकल्पिक)",
   "dieselOnly.submitting": "भेज रहे हैं...",
   "dieselOnly.submit": "डीज़ल भेजें",
@@ -285,6 +337,32 @@ const hi: Dict = {
 };
 
 const mr: Dict = {
+  "offline.waiting": "नेटवर्कची वाट पाहत आहे",
+  "offline.notSent": "पाठवले नाही",
+  "offline.saved": "काम या फोनमध्ये सेव्ह झाले आहे",
+  "offline.waitingHelp": "पाठवण्यासाठी नेटवर्कची वाट पाहत आहे. नेटवर्क आल्यावर ॲप उघडे असेल तर ते आपोआप पाठवले जाईल.",
+  "offline.sending": "पाठवत आहे...",
+  "offline.sendNow": "आता पाठवा",
+  "offline.sentApproval": "काम मंजुरीसाठी पाठवले",
+  "offline.sent": "काम ऍडमिनला पाठवले",
+  "offline.close": "बंद करा",
+  "offline.lastSaved": "नेटवर्क नाही. तरीही तुम्ही काम टाकू शकता. ही आधी सेव्ह केलेली माहिती आहे.",
+  "offline.refused": "हे काम स्वीकारले गेले नाही",
+  "offline.retry": "पुन्हा प्रयत्न करा",
+  "offline.remove": "काढून टाका",
+  "offline.removeConfirm": "ही नोंद काढून टाकायची? ती ऍडमिनला पाठवली जाणार नाही.",
+  "offline.endSaved": "काम संपले. या फोनमध्ये सेव्ह आहे",
+  "offline.savedAt": "सेव्ह केले",
+  "offline.reading": "रीडिंग",
+  "offline.needNetwork": "नेटवर्क नाही. एकदा नेटवर्कसह ॲप उघडा, मग नेटवर्कशिवायही वापरता येईल.",
+  "offline.logoutConfirm": "काही काम अजून पाठवलेले नाही. ते याच फोनमध्ये राहील आणि इथे पुन्हा लॉग इन केल्यावर पाठवले जाईल. लॉग आउट करायचे?",
+  "offline.logoutFailed": "नेटवर्क नाही. नेटवर्क आल्यावर लॉग आउट करा.",
+  "monthly.title": "महिनाअखेरची मीटर रीडिंग",
+  "monthly.ask": "{from} ते {to} हा महिना पूर्ण झाला आहे. आवर मीटरची रीडिंग टाका.",
+  "monthly.previous": "मागील रीडिंग",
+  "monthly.reading": "आत्ताची आवर मीटर रीडिंग",
+  "monthly.save": "रीडिंग सेव्ह करा",
+  "monthly.saving": "सेव्ह होत आहे...",
   "auth.title": "ऑपरेटर पोर्टल",
   "auth.tagline": "एक्स्कॅव्हेटर मॅनेजर",
 
@@ -390,6 +468,7 @@ const mr: Dict = {
   "submitReading.hourMeter": "अवर मीटर",
   "submitReading.startStopTime": "सुरू / बंद वेळ",
   "submitReading.startMeter": "सुरुवातीचे मीटर",
+  "reading.follows": "मागील शेवटच्या रीडिंगवरून आपोआप भरले आहे. चुकीचे असल्यास ऍडमिनला सांगा.",
   "submitReading.endMeter": "शेवटचे मीटर",
   "submitReading.startTime": "सुरू होण्याची वेळ",
   "submitReading.stopTime": "बंद होण्याची वेळ",
@@ -414,7 +493,6 @@ const mr: Dict = {
   "dieselOnly.help": "डिझेल घेतले पण काम झाले नाही तेव्हा हे वापरा. ऍडमिन ते मंजूर करतील; तासांवर परिणाम होणार नाही.",
   "dieselOnly.litres": "डिझेल (L)",
   "dieselOnly.date": "डिझेलची तारीख",
-  "dieselOnly.attachment": "वापरलेले साधन (ऐच्छिक)",
   "dieselOnly.note": "नोट (ऐच्छिक)",
   "dieselOnly.submitting": "पाठवत आहे...",
   "dieselOnly.submit": "डिझेल पाठवा",
@@ -443,6 +521,12 @@ export function ot(lang: OperatorLang, key: string, vars?: Record<string, string
 // layer stays untouched. Falls back to the original English text for any
 // message not yet in this list.
 const hiMessages: Dict = {
+  "No internet connection. Check your network and try again.": "इंटरनेट नहीं है। नेटवर्क जांचें और फिर कोशिश करें।",
+  "You are not on this machine any more. Tell your admin about this work.": "अब आप इस मशीन पर नहीं हैं। इस काम के बारे में अपने एडमिन को बताएं।",
+  "This phone could not save the work. Free up some space and try again.": "यह फ़ोन काम सेव नहीं कर पाया। थोड़ी जगह खाली करके फिर कोशिश करें।",
+  "This month's reading is already entered.": "इस महीने की रीडिंग पहले ही डाली जा चुकी है।",
+  "The reading cannot be less than the previous reading.": "रीडिंग पिछली रीडिंग से कम नहीं हो सकती।",
+  "That is more hours than the month has. Check the reading.": "यह महीने के कुल घंटों से ज़्यादा है। रीडिंग जांचें।",
   "Wrong mobile number or PIN": "मोबाइल नंबर या पिन गलत है",
   "Enter a valid mobile number": "सही मोबाइल नंबर डालें",
   "Enter your PIN": "अपना पिन डालें",
@@ -458,6 +542,8 @@ const hiMessages: Dict = {
     "आपने पहले ही जुड़ने का अनुरोध भेजा है — अपने एडमिन से अकाउंट मंज़ूर करने को कहें।",
   "You are not assigned to a machine.": "आपको किसी मशीन पर नहीं लगाया गया है।",
   "Your admin has already started a job on this machine.": "आपके एडमिन ने इस मशीन पर पहले ही काम शुरू कर दिया है।",
+  "The tool can't be changed while ending work. Use Edit to correct it.": "काम खत्म करते समय औज़ार नहीं बदला जा सकता। बदलने के लिए एडिट करें।",
+  "The starting reading can't be changed. Ask your admin to correct it.": "शुरुआती रीडिंग बदली नहीं जा सकती। अपने एडमिन से ठीक करवाएं।",
   "Job request not found or already reviewed": "अनुरोध नहीं मिला या पहले ही देखा जा चुका है",
   "End hour meter must be greater than the starting hour meter":
     "आखिरी ऑवर मीटर शुरुआती ऑवर मीटर से ज़्यादा होना चाहिए",
@@ -487,6 +573,12 @@ const hiMessages: Dict = {
 };
 
 const mrMessages: Dict = {
+  "No internet connection. Check your network and try again.": "इंटरनेट नाही. नेटवर्क तपासा आणि पुन्हा प्रयत्न करा.",
+  "You are not on this machine any more. Tell your admin about this work.": "तुम्ही आता या मशीनवर नाही. या कामाबद्दल तुमच्या ऍडमिनला सांगा.",
+  "This phone could not save the work. Free up some space and try again.": "हा फोन काम सेव्ह करू शकला नाही. थोडी जागा मोकळी करून पुन्हा प्रयत्न करा.",
+  "This month's reading is already entered.": "या महिन्याची रीडिंग आधीच टाकली आहे.",
+  "The reading cannot be less than the previous reading.": "रीडिंग मागील रीडिंगपेक्षा कमी असू शकत नाही.",
+  "That is more hours than the month has. Check the reading.": "हे महिन्याच्या एकूण तासांपेक्षा जास्त आहे. रीडिंग तपासा.",
   "Wrong mobile number or PIN": "मोबाईल नंबर किंवा पिन चुकीचा आहे",
   "Enter a valid mobile number": "योग्य मोबाईल नंबर टाका",
   "Enter your PIN": "तुमचा पिन टाका",
@@ -502,6 +594,8 @@ const mrMessages: Dict = {
     "तुम्ही आधीच सामील होण्याची विनंती पाठवली आहे — तुमच्या ऍडमिनला खाते मंजूर करायला सांगा.",
   "You are not assigned to a machine.": "तुम्हाला कोणतेही मशीन नेमलेले नाही.",
   "Your admin has already started a job on this machine.": "तुमच्या ऍडमिनने या मशीनवर आधीच काम सुरू केले आहे.",
+  "The tool can't be changed while ending work. Use Edit to correct it.": "काम संपवताना साधन बदलता येत नाही. बदलण्यासाठी एडिट वापरा.",
+  "The starting reading can't be changed. Ask your admin to correct it.": "सुरुवातीची रीडिंग बदलता येत नाही. तुमच्या ऍडमिनकडून दुरुस्त करून घ्या.",
   "Job request not found or already reviewed": "विनंती सापडली नाही किंवा आधीच तपासली गेली आहे",
   "End hour meter must be greater than the starting hour meter":
     "शेवटचे अवर मीटर सुरुवातीच्या अवर मीटरपेक्षा जास्त असावे",
@@ -536,7 +630,16 @@ const messageDicts: Record<Exclude<OperatorLang, "en">, Dict> = { hi: hiMessages
  * (Zod validation errors, service-layer errors) by exact string match.
  * Falls back to the original English text if this particular message
  * hasn't been added to the dictionary yet. */
+/** The refusals that name the last ending reading. */
+const READING_MESSAGE = /^The (?:start|final) reading (?:must be|can't be below) (\d+(?:\.\d+)?), the last ending reading$/;
+const lastReadingMessage = {
+  hi: (r: string) => `शुरुआती मीटर पिछली आखिरी रीडिंग ${r} से मिलना चाहिए`,
+  mr: (r: string) => `सुरुवातीचे मीटर मागील शेवटच्या रीडिंग ${r} शी जुळले पाहिजे`,
+};
+
 export function otMsg(lang: OperatorLang, englishText: string): string {
   if (lang === "en") return englishText;
+  const reading = READING_MESSAGE.exec(englishText);
+  if (reading) return lastReadingMessage[lang](reading[1]);
   return messageDicts[lang]?.[englishText] ?? englishText;
 }

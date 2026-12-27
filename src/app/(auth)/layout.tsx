@@ -6,7 +6,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { apiFetch, ApiError } from "@/lib/api-client";
 import { ExcavatorLogo } from "@/components/excavator-logo";
-import { Mountain, Sun, Moon } from "lucide-react";
+import { Headset, Mountain, Sun, Moon } from "lucide-react";
+import { SUPPORT_ADDRESS, SUPPORT_EMAIL } from "@/lib/support-contact";
 import { MODE_STORAGE_KEY } from "@/lib/theme";
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
@@ -232,6 +233,12 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
           <span className="h-[2.5px] w-7 bg-amber-500 rounded-full inline-block shadow-sm" />
           <span>Fleets that build a better tomorrow</span>
         </div>
+
+        <Link href="/help" className="flex flex-wrap items-center justify-center gap-x-2 py-1 text-xs font-semibold tracking-normal normal-case underline-offset-4 hover:underline">
+          <Headset aria-hidden className="size-4 text-amber-400" />
+          <span>24/7 support: {SUPPORT_EMAIL}</span>
+          <span>{SUPPORT_ADDRESS}</span>
+        </Link>
 
         <div className="flex items-center gap-2 text-white/90">
           <Mountain className="size-3.5 text-white stroke-[2]" />

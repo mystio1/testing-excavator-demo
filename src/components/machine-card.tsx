@@ -33,7 +33,7 @@ export function MachineCard({ excavator: ex }: { excavator: Excavator }) {
               )}
             </div>
           </div>
-          <StatusBadge status={ex.status} />
+          <StatusBadge status={ex.status} monthlyMode={ex.monthlyMode} />
         </div>
         <CardContent className="flex flex-col gap-2 px-4 py-3.5 text-sm">
           <Row icon={MapPin} label="Site" value={ex.currentSite ?? "—"} />

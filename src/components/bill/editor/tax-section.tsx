@@ -1,13 +1,15 @@
 "use client";
 
-import { useId } from "react";
+import type { ReactNode } from "react";
 import { FileText, Receipt } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/native-select";
 import { cn } from "@/lib/utils";
-import { billNumberEntry, TAX_RATES } from "./bill-math";
-import { ChoiceChip, CheckboxField, Field } from "./form-parts";
+import { billNumberEntry } from "./bill-math";
+import { CheckboxField, Field } from "./form-parts";
+import { DueAndRounding } from "../bill-extras";
+import { QrChoice } from "../qr-choice";
 import type { BillFields, BillFormOptions, BillType } from "./types";
 
 const BILL_TYPES: { type: BillType; label: string; icon: typeof FileText }[] = [
@@ -15,7 +17,7 @@ const BILL_TYPES: { type: BillType; label: string; icon: typeof FileText }[] = [
   { type: "GST", label: "GST Bill", icon: FileText },
 ];
 
-/** Bill type and everything that depends on it: GST rate and GSTINs, the bill
+/** Bill type and everything that depends on it: the tax and GSTINs, the bill
  * number (auto, manual or typed), the bank account printed on the bill, the
  * customer-phone toggle and notes. */
 export function TaxSection({
@@ -24,14 +26,16 @@ export function TaxSection({
   fields,
   onChange,
   onBillTypeChange,
+  tax,
 }: {
   mode: "create" | "edit";
-  options: Pick<BillFormOptions, "bankAccounts" | "businessGstNumber" | "nextNonGstNumber">;
+  options: Pick<BillFormOptions, "bankAccounts" | "paymentQr" | "businessGstNumber" | "nextNonGstNumber">;
   fields: BillFields;
   onChange: <K extends keyof BillFields>(key: K, value: BillFields[K]) => void;
   onBillTypeChange: (type: BillType) => void;
+  /** The tax dropdowns, shown on GST bills. */
+  tax: ReactNode;
 }) {
-  const rateLabelId = useId();
   const typedNumber = billNumberEntry(mode, fields.billType) === "typed";
 
   return (
@@ -58,23 +62,7 @@ export function TaxSection({
 
         {fields.billType === "GST" && (
           <div className="flex flex-col gap-4">
-            <div role="group" aria-labelledby={rateLabelId} className="flex flex-col gap-2">
-              <p id={rateLabelId} className="text-sm font-medium">
-                GST Rate
-              </p>
-              <div className="flex gap-2">
-                {TAX_RATES.map((r) => (
-                  <ChoiceChip
-                    key={r}
-                    selected={fields.gstPercentage === r}
-                    onClick={() => onChange("gstPercentage", r)}
-                    className="flex-1 px-1"
-                  >
-                    {r}%
-                  </ChoiceChip>
-                ))}
-              </div>
-            </div>
+            {tax}
             <div className="grid grid-cols-1 gap-4 @min-[420px]:grid-cols-2">
               <Field label="Seller GSTIN">
                 {(id) => <Input id={id} value={options.businessGstNumber ?? "Set in Settings"} disabled className="h-11" />}
@@ -95,18 +83,23 @@ export function TaxSection({
         )}
 
         {typedNumber ? (
-          <Field label="Bill Number">
-            {(id) => (
-              <Input
-                id={id}
-                value={fields.billNumber}
-                onChange={(e) => onChange("billNumber", e.target.value)}
-                placeholder={fields.billType === "GST" ? "e.g. INV-0012" : "e.g. NG-0059"}
-                required
-                className="h-11"
-              />
+          <div className="flex flex-col gap-1">
+            <Field label={mode === "create" ? "Bill Number (Optional)" : "Bill Number"}>
+              {(id) => (
+                <Input
+                  id={id}
+                  value={fields.billNumber}
+                  onChange={(e) => onChange("billNumber", e.target.value)}
+                  placeholder={mode === "create" ? "Given automatically" : undefined}
+                  required={mode === "edit"}
+                  className="h-11"
+                />
+              )}
+            </Field>
+            {fields.billNumber.startsWith("DRAFT-") && (
+              <p className="text-xs text-muted-foreground">A draft gets the next bill number when you issue it.</p>
             )}
-          </Field>
+          </div>
         ) : (
           <div className="flex flex-col gap-2">
             <CheckboxField checked={fields.manualNumber} onChange={(v) => onChange("manualNumber", v)}>
@@ -133,6 +126,14 @@ export function TaxSection({
           </div>
         )}
 
+        <DueAndRounding
+          dueDate={fields.dueDate}
+          onDueDate={(v) => onChange("dueDate", v)}
+          round={fields.roundToRupee}
+          onRound={(v) => onChange("roundToRupee", v)}
+          dueHint={mode === "edit" ? "Leave blank for no due date." : undefined}
+        />
+
         {options.bankAccounts.length > 0 && (
           <Field label="Bank Account to Print on Bill">
             {(id) => (
@@ -152,6 +153,8 @@ export function TaxSection({
             )}
           </Field>
         )}
+
+        <QrChoice saved={options.paymentQr.saved} checked={fields.showQr} onChange={(v) => onChange("showQr", v)} />
 
         <CheckboxField checked={fields.showCustomerPhone} onChange={(v) => onChange("showCustomerPhone", v)}>
           Show customer&rsquo;s phone number on bill

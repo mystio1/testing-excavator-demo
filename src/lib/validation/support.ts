@@ -33,6 +33,8 @@ export const supportLimitsSchema = z.object({
   reason,
 });
 
+export const supportPlanSchema = z.object({ businessCode, plan: z.enum(["free", "premium"]), reason });
+
 export const supportClearDataSchema = z.object({
   businessCode,
   // Re-checked server-side against businessCode — this deletes data with no undo.

@@ -275,7 +275,8 @@
      affected by the trigger's transparent background, so give it an actual
      theme-aware surface color directly (more reliably honored by Chromium
      for the popup than color-scheme alone). */
-  select option {
+  select option,
+  select optgroup {
     background-color: var(--popover);
     color: var(--popover-foreground);
   }
@@ -291,6 +292,52 @@
       border-color 0.2s ease,
       color 0.2s ease,
       box-shadow 0.2s ease;
+  }
+}
+
+/* Scrollbars: a slim rounded thumb in the theme's colours, no track and no arrows. Only where
+   there is a mouse; phones keep their own scrollbars that hide by themselves. */
+@media (hover: hover) and (pointer: fine) {
+  :root {
+    --scroll-thumb: color-mix(in oklab, var(--muted-foreground) 45%, transparent);
+    --scroll-thumb-hover: color-mix(in oklab, var(--muted-foreground) 75%, transparent);
+  }
+  .dark {
+    --scroll-thumb: color-mix(in oklab, var(--muted-foreground) 40%, transparent);
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-button {
+    display: none;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    min-height: 40px;
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background: var(--scroll-thumb) content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scroll-thumb-hover);
+  }
+  /* The menu's thumb is fainter until the menu is used. */
+  .scrollbar-quiet::-webkit-scrollbar {
+    width: 8px;
+  }
+  .scrollbar-quiet:not(:hover, :focus-within)::-webkit-scrollbar-thumb {
+    background-color: color-mix(in oklab, var(--muted-foreground) 22%, transparent);
+  }
+  /* Firefox. Chrome would drop the styles above if it saw these. */
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--scroll-thumb) transparent;
+    }
   }
 }
 

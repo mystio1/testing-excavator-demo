@@ -2,12 +2,14 @@ import { createHash } from "node:crypto";
 import { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { fail } from "@/lib/api-error";
+import type { BillBranding } from "@/lib/bill-themes";
+import { premiumProblem } from "@/lib/services/bills";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { withTx, type Tx } from "@/lib/tx";
 import { round2 } from "@/lib/money";
 import { generateBusinessCode, normalizeBusinessCode } from "@/lib/utils/businessCode";
 import type { z } from "zod";
-import type { bankAccountSchema, billLetterheadSchema, businessProfileSchema } from "@/lib/validation/settings";
+import type { bankAccountSchema, billLetterheadSchema, businessProfileSchema, paymentQrSchema } from "@/lib/validation/settings";
 
 export async function getBusinessSettings(businessId: string) {
   return db.business.findUniqueOrThrow({ where: { id: businessId } });
@@ -89,6 +91,9 @@ const PROFILE_SELECT = {
   phone: true,
   address: true,
   gstNumber: true,
+  state: true,
+  upiId: true,
+  billTerms: true,
   defaultServiceIntervalHrs: true,
   maintenanceAlertThresholdHrs: true,
 } as const;
@@ -110,6 +115,9 @@ export async function updateBusinessProfile(
         phone: input.phone,
         address: input.address || null,
         gstNumber: input.gstNumber || null,
+        state: input.state === undefined ? undefined : input.state || null,
+        upiId: input.upiId === undefined ? undefined : input.upiId || null,
+        billTerms: input.billTerms === undefined ? undefined : input.billTerms || null,
         defaultServiceIntervalHrs: input.defaultServiceIntervalHrs,
         maintenanceAlertThresholdHrs: input.maintenanceAlertThresholdHrs,
       },
@@ -211,6 +219,82 @@ export async function updateDieselPrice(
   });
 }
 
+/** Saves the look of new bills (Settings > Bill Themes). The plan is read here, from the database. */
+export async function updateBillBranding(
+  businessId: string,
+  actor: AuditActor,
+  input: { branding: BillBranding; logoUrl?: string; signatureUrl?: string },
+) {
+  return withTx(undefined, async (tx) => {
+    await lockBusiness(tx, businessId);
+    const before = await tx.business.findUniqueOrThrow({
+      where: { id: businessId },
+      select: { plan: true, billBranding: true, ...LETTERHEAD_SELECT },
+    });
+    const problem = premiumProblem(input.branding, before.plan);
+    if (problem) return problem;
+    const logo = before.logoLeftUrl ?? before.logoRightUrl;
+    const after = await tx.business.update({
+      where: { id: businessId },
+      data: {
+        billBranding: input.branding,
+        // Themes print one logo. Removing it here removes it from the older two-logo layout too.
+        ...(input.logoUrl === undefined || input.logoUrl === logo
+          ? {}
+          : input.logoUrl
+            ? { logoLeftUrl: input.logoUrl }
+            : { logoLeftUrl: null, logoRightUrl: null }),
+        ...(input.signatureUrl === undefined ? {} : { signatureUrl: input.signatureUrl || null }),
+      },
+      select: { billBranding: true, ...LETTERHEAD_SELECT },
+    });
+    await recordAudit(tx, {
+      businessId,
+      actor,
+      action: "business.bill_branding.update",
+      entityType: "Business",
+      entityId: businessId,
+      before: { billBranding: before.billBranding, ...letterheadAuditView(before) },
+      after: { billBranding: after.billBranding, ...letterheadAuditView(after) },
+    });
+    return { ok: true } as const;
+  });
+}
+
+/** Saves the payment QR and which new bills print it. Bills already made keep their own copy. */
+export async function updatePaymentQr(businessId: string, actor: AuditActor, input: z.infer<typeof paymentQrSchema>) {
+  return withTx(undefined, async (tx) => {
+    await lockBusiness(tx, businessId);
+    const select = { paymentQrUrl: true, qrOnGst: true, qrOnNonGst: true } as const;
+    const before = await tx.business.findUniqueOrThrow({ where: { id: businessId }, select });
+    const paymentQrUrl = input.qrUrl === undefined ? before.paymentQrUrl : input.qrUrl || null;
+    const after = await tx.business.update({
+      where: { id: businessId },
+      // Without a picture there is nothing to print by default.
+      data: { paymentQrUrl, qrOnGst: !!paymentQrUrl && input.onGst, qrOnNonGst: !!paymentQrUrl && input.onNonGst },
+      select,
+    });
+    const view = (row: typeof before) => ({ ...row, paymentQrUrl: imageFingerprint(row.paymentQrUrl) });
+    await recordAudit(tx, {
+      businessId,
+      actor,
+      action: "business.payment_qr.update",
+      entityType: "Business",
+      entityId: businessId,
+      before: view(before),
+      after: view(after),
+    });
+    return { ok: true } as const;
+  });
+}
+
+/** What a bill form needs to offer "Add my QR code". */
+export const paymentQrOptions = (b: { paymentQrUrl: string | null; qrOnGst: boolean; qrOnNonGst: boolean }) => ({
+  saved: !!b.paymentQrUrl,
+  gst: b.qrOnGst,
+  nonGst: b.qrOnNonGst,
+});
+
 const LETTERHEAD_SELECT = {
   logoLeftUrl: true,
   logoRightUrl: true,
@@ -218,6 +302,9 @@ const LETTERHEAD_SELECT = {
   billTagline: true,
   billAccentColor: true,
 } as const;
+
+const imageFingerprint = (value: string | null) =>
+  value ? { length: value.length, sha256: createHash("sha256").update(value).digest("hex") } : null;
 
 /** Audit view of the letterhead. The three images are inline data: URIs of up
  * to ~400 KB each — storing them in every audit row would bloat the (append-
@@ -230,12 +317,10 @@ function letterheadAuditView(row: {
   billTagline: string | null;
   billAccentColor: string;
 }) {
-  const fingerprint = (value: string | null) =>
-    value ? { length: value.length, sha256: createHash("sha256").update(value).digest("hex") } : null;
   return {
-    logoLeft: fingerprint(row.logoLeftUrl),
-    logoRight: fingerprint(row.logoRightUrl),
-    signature: fingerprint(row.signatureUrl),
+    logoLeft: imageFingerprint(row.logoLeftUrl),
+    logoRight: imageFingerprint(row.logoRightUrl),
+    signature: imageFingerprint(row.signatureUrl),
     billTagline: row.billTagline,
     billAccentColor: row.billAccentColor,
   };

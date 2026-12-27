@@ -15,5 +15,5 @@ export const GET = withApi("operator.layout", async () => {
     select: { name: true },
   });
 
-  return json({ operatorName: operator.name, frozen: auth.session.businessFrozen });
+  return json({ operatorId: auth.session.operatorId, operatorName: operator.name, frozen: auth.session.businessFrozen });
 });

@@ -1,3 +1,5 @@
+import { chargesOf } from "@/lib/bill-layout";
+import { taxRows } from "@/lib/tax";
 import { formatCurrency } from "@/lib/utils/currency";
 import { summaryTotals, type SummaryRow } from "./summary-rows";
 import type { BillPreviewData } from "./bill-preview";
@@ -25,14 +27,6 @@ export function SummarySheet({ bill, rows, accent }: { bill: BillPreviewData; ro
   const types = [t.bucketHours > 0 && "Bucket", t.breakerHours > 0 && "Breaker"].filter(Boolean).join("/");
   const cols = 8 + (showDiesel ? 1 : 0) + (showDieselAmount ? 2 : 0);
 
-  const charges = [
-    { label: "Transportation", amount: bill.transportCharges },
-    { label: "Fuel", amount: bill.fuelCharges },
-    { label: "Extra Charges", amount: bill.extraCharges },
-    { label: "Bucket Charge", amount: bill.bucketCharge },
-    { label: "Breaker Charge", amount: bill.breakerCharge },
-  ].filter((c) => c.amount > 0);
-  const isGst = bill.billType === "GST" && bill.cgst != null;
   const dieselAdvance = bill.dieselAdvance ?? 0;
 
   return (
@@ -119,19 +113,19 @@ export function SummarySheet({ bill, rows, accent }: { bill: BillPreviewData; ro
         <table className="w-full border-collapse self-start">
           <tbody>
             <Line label="Work Amount" value={bill.subtotal} />
-            {charges.map((c) => (
+            {chargesOf(bill).map((c) => (
               <Line key={c.label} label={`+ ${c.label}`} value={c.amount} />
             ))}
             {bill.discount > 0 && <Line label="− Discount" value={-bill.discount} />}
-            {isGst && (
-              <>
-                <Line label={`+ CGST (${(bill.gstPercentage ?? 0) / 2}%)`} value={bill.cgst ?? 0} />
-                <Line label={`+ SGST (${(bill.gstPercentage ?? 0) / 2}%)`} value={bill.sgst ?? 0} />
-              </>
-            )}
+            {taxRows(bill).map((t) => (
+              <Line key={t.label} label={`+ ${t.label}`} value={t.amount} />
+            ))}
             {dieselAdvance > 0 && (
               <Line label={`− Diesel (${n(bill.dieselLiters ?? 0)} L × ${n(dieselRate)})`} value={-dieselAdvance} />
             )}
+            {chargesOf(bill, true).map((c) => (
+              <Line key={c.label} label={`− ${c.label}`} value={-c.amount} />
+            ))}
             <tr style={{ backgroundColor: "#F1F1F1" }}>
               <td className={cell + " text-[13px] font-extrabold"}>Total Amount</td>
               <td className={cell + " " + num + " text-[13px] font-extrabold"}>{formatCurrency(bill.totalAmount)}</td>

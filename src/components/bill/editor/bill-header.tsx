@@ -13,12 +13,14 @@ export function BillHeader({
   billDate,
   onCustomerChange,
   onDateChange,
+  dateLabel = "Bill Date",
 }: {
   customers: BillFormOptions["customers"];
   customerId: string;
   billDate: string;
   onCustomerChange: (id: string) => void;
   onDateChange: (date: string) => void;
+  dateLabel?: string;
 }) {
   return (
     <Card>
@@ -45,7 +47,7 @@ export function BillHeader({
               </NativeSelect>
             )}
           </Field>
-          <Field label="Bill Date">
+          <Field label={dateLabel}>
             {(id) => (
               <Input
                 id={id}

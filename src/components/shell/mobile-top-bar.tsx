@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { LogOut, Search, Settings } from "lucide-react";
+import { LogOut, Search } from "lucide-react";
 import { useLogout } from "@/lib/use-logout";
 import { ExcavatorLogo } from "@/components/excavator-logo";
 import { NotificationBell } from "@/components/shell/notification-bell";
+import { DataMenu } from "@/components/shell/data-menu";
 
 type Alert = { level: "warning" | "danger"; message: string; href: string };
 
@@ -24,9 +25,7 @@ export function MobileTopBar({ businessName, alerts }: { businessName: string; a
           <Search className="size-5" />
         </Link>
         <NotificationBell alerts={alerts} />
-        <Link href="/settings" aria-label="Settings" className="p-2 text-muted-foreground">
-          <Settings className="size-5" />
-        </Link>
+        <DataMenu settingsLink />
         <button type="button" disabled={pending} onClick={logout} aria-label="Log out" className="p-2 text-muted-foreground disabled:opacity-60">
           <LogOut className="size-5" />
         </button>

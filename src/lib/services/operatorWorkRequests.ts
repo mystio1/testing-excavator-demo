@@ -4,6 +4,7 @@ import { recordAudit, type AuditActor } from "@/lib/audit";
 import { withTx, type Tx } from "@/lib/tx";
 import { calcHoursFromMeter } from "@/lib/utils/hours";
 import { TOOL_REQUIRED_MESSAGE } from "@/lib/attachments";
+import { hasNewerWork, lockOwnedExcavator, MOVED_MACHINE_MESSAGE, mustFollow, nextJobReading } from "@/lib/services/workSessions";
 import type {
   ApproveWorkRequestInput,
   EditOperatorWorkRequestInput,
@@ -69,8 +70,12 @@ export async function startOperatorWork(
   opts?: { tx?: Tx },
 ) {
   return withTx(opts?.tx, async (tx) => {
-    const excavator = await tx.excavator.findFirst({
-      where: { businessId, currentOperatorId: operatorId },
+    const paired = await tx.excavator.findFirst({ where: { businessId, currentOperatorId: operatorId, id: input.excavatorId }, select: { id: true } });
+    if (!paired && input.excavatorId) return fail("FORBIDDEN", MOVED_MACHINE_MESSAGE);
+    // Locked before it is read, so the last reading can't move while this start is checked against it.
+    if (paired) await lockOwnedExcavator(tx, businessId, paired.id);
+    const excavator = paired && await tx.excavator.findFirst({
+      where: { id: paired.id, businessId, currentOperatorId: operatorId },
       include: { currentSite: { select: { name: true } } },
     });
     if (!excavator) return fail("FORBIDDEN", "You are not assigned to a machine.");
@@ -83,6 +88,8 @@ export async function startOperatorWork(
     }
 
     const startHourMeter = r2(input.startHourMeter);
+    const expected = await nextJobReading(tx, businessId, excavator);
+    if (startHourMeter !== r2(expected)) return mustFollow(expected);
     // The day the work was DONE, entered by the operator — not "now" (they may
     // be submitting days later). createdAt remains the start submission time.
     const startDate = workDay(input.startDate);
@@ -150,6 +157,9 @@ export async function endOperatorWork(
 
     // The tool is compulsory: it may be supplied now, but a job that already
     // has one never needs it again.
+    if (request.status === "ACTIVE" && request.attachment && input.attachment && input.attachment !== request.attachment) {
+      return fail("VALIDATION_FAILED", "The tool can't be changed while ending work. Use Edit to correct it.");
+    }
     const attachment = input.attachment ?? request.attachment;
     if (!attachment) return fail("VALIDATION_FAILED", TOOL_REQUIRED_MESSAGE);
 
@@ -166,6 +176,11 @@ export async function endOperatorWork(
         submittedAt: new Date(),
         attachment,
         endHourMeter,
+        ...(input.dieselLiters !== undefined &&
+          (input.dieselLiters
+            ? { dieselLiters: r2(input.dieselLiters), dieselDate: dieselDateFor(input, request.dieselDate ?? request.startDate) }
+            : { dieselLiters: null, dieselDate: null })),
+        ...(input.notes !== undefined && { notes: input.notes || null }),
         status: "PENDING",
         rejectionNote: null,
         reviewedAt: null,
@@ -186,12 +201,51 @@ export async function endOperatorWork(
   });
 }
 
+/** A corrected ending reading takes the job that went on from it along: that job's start moves
+ * too, and the machine's meter if it stood there. Otherwise one mistyped ending would leave the
+ * operator's next job locked to a wrong start. */
+async function carryEnding(
+  tx: Tx,
+  businessId: string,
+  actor: AuditActor,
+  request: { id: string; excavatorId: string; endHourMeter: number | null; startDate: Date },
+  ending: number,
+) {
+  const previous = request.endHourMeter;
+  if (previous == null || previous === ending) return;
+  const next = await tx.operatorWorkRequest.findFirst({
+    where: {
+      businessId,
+      excavatorId: request.excavatorId,
+      id: { not: request.id },
+      status: { in: ["ACTIVE", "PENDING"] },
+      startDate: { gte: request.startDate },
+      startHourMeter: previous,
+      OR: [{ endHourMeter: null }, { endHourMeter: { gt: ending } }],
+    },
+  });
+  if (!next) return;
+  const updated = await tx.operatorWorkRequest.update({ where: { id: next.id }, data: { startHourMeter: ending } });
+  await recordAudit(tx, {
+    businessId,
+    actor,
+    action: "operator.workRequest.edit",
+    entityType: "OperatorWorkRequest",
+    entityId: next.id,
+    before: next,
+    after: updated,
+    details: { followsCorrectedEndingOf: request.id },
+  });
+  await tx.excavator.updateMany({
+    where: { id: request.excavatorId, businessId, currentHourMeter: previous },
+    data: { currentHourMeter: ending, version: { increment: 1 } },
+  });
+}
+
 /** Lets the operator fix a mistake before or while it's under review —
- * ACTIVE requests can only have the starting reading corrected (nothing
- * ended yet); PENDING requests can have either reading corrected without
- * disturbing their place in the Admin's approval queue. Never touches
- * official records for a PENDING edit; for ACTIVE, the corrected start
- * reading re-syncs Excavator.currentHourMeter the same way starting did. */
+ * a PENDING request can have its ending reading corrected without losing its
+ * place in the Admin's approval queue. The starting reading always follows the
+ * last ending one, so only the Admin can change it, when approving. */
 export async function editOperatorWorkRequest(
   businessId: string,
   operatorId: string,
@@ -206,7 +260,10 @@ export async function editOperatorWorkRequest(
     });
     if (!request) return fail("NOT_FOUND", "Job request not found or already reviewed");
 
-    const startHourMeter = r2(input.startHourMeter);
+    const startHourMeter = request.startHourMeter;
+    if (r2(input.startHourMeter) !== startHourMeter) {
+      return fail("VALIDATION_FAILED", "The starting reading can't be changed. Ask your admin to correct it.");
+    }
     // Work dates are only touched when sent (older clients omit them).
     const startDate = input.startDate ? workDay(input.startDate) : request.startDate;
     const sharedFields = {
@@ -220,11 +277,7 @@ export async function editOperatorWorkRequest(
     if (request.status === "ACTIVE") {
       const updated = await tx.operatorWorkRequest.update({
         where: { id: request.id },
-        data: { startHourMeter, startDate, ...sharedFields },
-      });
-      await tx.excavator.update({
-        where: { id: request.excavatorId },
-        data: { currentHourMeter: startHourMeter, version: { increment: 1 } },
+        data: { startDate, ...sharedFields },
       });
       await recordAudit(tx, {
         businessId,
@@ -248,8 +301,9 @@ export async function editOperatorWorkRequest(
     }
     const updated = await tx.operatorWorkRequest.update({
       where: { id: request.id },
-      data: { startHourMeter, endHourMeter, startDate, endDate, ...sharedFields },
+      data: { endHourMeter, startDate, endDate, ...sharedFields },
     });
+    await carryEnding(tx, businessId, actor, request, endHourMeter);
     await recordAudit(tx, {
       businessId,
       actor,
@@ -458,9 +512,28 @@ export async function approveWorkRequest(
       data: { status: "APPROVED", reviewedAt: new Date(), workSessionId: session.id },
     });
 
+    await carryEnding(tx, businessId, actor, request, endHourMeter);
+    // Approving an older job after newer work must not turn the meter back or stop a job that is running.
+    const open = await tx.operatorWorkRequest.findMany({
+      where: { businessId, excavatorId: request.excavatorId, status: { in: ["ACTIVE", "PENDING"] } },
+      select: { status: true, startDate: true, startHourMeter: true },
+    });
+    const newer =
+      open.some((r) => r.startDate >= startDate && r.startHourMeter >= endHourMeter) || (await hasNewerWork(tx, businessId, session, endHourMeter));
+    const running =
+      open.some((r) => r.status === "ACTIVE") ||
+      (await tx.workSession.count({ where: { businessId, excavatorId: request.excavatorId, status: "ACTIVE" } })) > 0;
+    const meter = newer
+      ? (await tx.excavator.findUniqueOrThrow({ where: { id: request.excavatorId }, select: { currentHourMeter: true } })).currentHourMeter
+      : endHourMeter;
     await tx.excavator.update({
       where: { id: request.excavatorId },
-      data: { status: "IDLE", currentHourMeter: endHourMeter, currentSiteId: site.id, version: { increment: 1 } },
+      data: {
+        status: running ? "WORKING" : "IDLE",
+        currentHourMeter: meter,
+        ...(!newer && { currentSiteId: site.id }),
+        version: { increment: 1 },
+      },
     });
 
     await recordAudit(tx, {
@@ -479,7 +552,7 @@ export async function approveWorkRequest(
         totalHours,
         excavatorId: excavator.id,
         excavatorHourMeterBefore: excavator.currentHourMeter,
-        excavatorHourMeterAfter: endHourMeter,
+        excavatorHourMeterAfter: meter,
         excavatorStatusBefore: excavator.status,
       },
     });

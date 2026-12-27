@@ -53,14 +53,14 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
   {
     id: "app.not-available",
     title: "Things this version of the app does not have",
-    keywords: ["expense", "kharcha", "kharch", "fuel purchase", "diesel stock", "attendance", "hajri", "overtime", "staff login", "accountant", "cancel bill", "credit note", "igst", "advance payment", "nahi hai", "missing"],
+    keywords: ["expense", "kharcha", "kharch", "fuel purchase", "diesel stock", "attendance", "hajri", "overtime", "staff login", "accountant", "cancel bill", "credit note", "advance payment", "nahi hai", "missing"],
     body:
       "Not available in this version:\n" +
       "- an Expenses page for repairs or other costs;\n" +
       "- diesel purchase or stock records;\n" +
       "- operator attendance and overtime;\n" +
-      "- daily, shift or monthly hire rates (only hourly rates);\n" +
-      "- bill cancellation, credit notes and IGST;\n" +
+      "- daily or shift hire rates (work is hourly, or a whole machine on Monthly Mode);\n" +
+      "- bill cancellation and credit notes;\n" +
       "- customer advance payments not tied to a bill;\n" +
       "- staff or accountant logins (one owner login per business).\n" +
       "Machine breakdown status is also missing: the \"Under Service\" status is shown but nothing sets it.",
@@ -182,6 +182,7 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
     body:
       "You never type hours; the app works them out:\n" +
       "- Meter mode: hours = end meter − start meter.\n" +
+      "- The start meter is filled in from the last ending reading and locked. If the meter really shows something else, the owner ticks 'The meter shows a different start reading' to change it; an operator has to ask the owner.\n" +
       "- Time mode: hours = stop time − start time − break minutes. Work past midnight is handled.\n" +
       "Hours are decimals, so 7.5 means 7 hours 30 minutes, and they are rounded to 2 places. " +
       "A job's total is the sum of its approved readings, or the meter difference if it has none.",
@@ -268,7 +269,7 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
       "2. Enter the date and the hour meter at service.\n" +
       "3. Tick each part worked on, with what was done (serviced, replaced, repaired, and so on), its cost and its brand.\n" +
       "Parts not done last time are pre-ticked. Use Add New Component if a part is missing from the list. " +
-      "A service record cannot be edited or deleted later, so check the meter reading and costs before saving. Recording a service does not mark the machine unavailable.",
+      "To correct a service later, open the Service or Replacement tab under the machine's Service tab and tap Edit. A service record cannot be deleted. Recording a service does not mark the machine unavailable.",
   },
   {
     id: "service.due",
@@ -315,7 +316,7 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
     body:
       "Each site has a Bucket rate and a Breaker rate per hour. To change them, open the site in Site Analysis and use the rates card with an \"Effective from\" date (it cannot be in the future). " +
       "Unbilled work is valued at the rate in force on the day it was done. Bills already made never change. Chaining and other tools have no rate. " +
-      "Old rate entries cannot be edited; add a new rate to correct one. Only hourly rates exist: no daily, shift or monthly hire.",
+      "Old rate entries cannot be edited; add a new rate to correct one. Site rates are hourly only. For a machine on a fixed monthly rent, use Monthly Mode on the machine's page: set the rent and, if there is one, the hours allowed per month. No reading is asked at the start; the machine's current hour meter is used. When a month is complete, or Monthly Mode is ended, the owner or the operator enters the hour meter; over the limit, the owner is asked whether to charge extra. The rent can be corrected while Monthly Mode is active; the new rent counts from the first day.",
   },
   {
     id: "site.analysis",
@@ -335,8 +336,8 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
     body:
       "From the Bills page you can make three kinds of bill:\n" +
       "1. Generate Bill: bills completed jobs you pick. This is the usual way, and it marks those jobs as billed.\n" +
-      "2. Summary bill: you type each line yourself (machine, site, dates, hours, rate).\n" +
-      "3. Direct bill: one machine's Bucket and Breaker hours for a period, typed by hand.\n" +
+      "2. Summary bill: pick the customer, machines and dates and the recorded hours are filled in, or type each line yourself.\n" +
+      "3. Direct bill: one machine's hours for a period (Bucket, Breaker and any other tool). Recorded hours are filled in and can be changed.\n" +
       "Summary and Direct bills are not linked to your recorded jobs. Those jobs still show as \"not billed\", so do not bill the same hours again with Generate Bill.",
   },
   {
@@ -350,19 +351,19 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
       "3. Completed jobs that are not yet billed are listed and ticked; untick any you do not want.\n" +
       "4. Enter the rate per hour. It is pre-filled from the site's current rate and applies to every line.\n" +
       "5. Add any transport, fuel or extra charges, a discount, and customer diesel.\n" +
-      "6. Choose Non-GST or GST (with rate and buyer GSTIN), and the bank account.\n" +
+      "6. Choose Non-GST or GST (with the tax and buyer GSTIN), and the bank account.\n" +
       "Running jobs cannot be billed; stop them first. A billed job cannot be billed again.",
   },
   {
     id: "bill.calculation",
     title: "How a bill total and GST are calculated",
-    keywords: ["bill total", "gst", "cgst", "sgst", "tax", "calculation", "kaise calculate", "discount", "transport", "amount"],
+    keywords: ["bill total", "gst", "cgst", "sgst", "igst", "tax", "calculation", "kaise calculate", "discount", "transport", "amount"],
     body:
       "The total is built up like this:\n" +
       "- Each line = hours × rate.\n" +
-      "- Taxable = sum of lines + transport + fuel + extra charges − discount. A direct bill uses lines + transport only.\n" +
-      "- GST = taxable × GST rate, split equally into CGST and SGST. There is no IGST for other states.\n" +
-      "- Total = taxable + GST − customer diesel advance.\n" +
+      "- Taxable = sum of lines + transport + fuel + extra charges − discount. A direct bill uses lines + transport only. A charge ticked 'Deduct from total' is left out here.\n" +
+      "- GST = taxable × the tax chosen. GST taxes (same state) split equally into CGST and SGST; IGST taxes (other state) are one amount. Each line can have its own tax, but GST and IGST cannot be mixed on one bill.\n" +
+      "- Total = taxable + GST − customer diesel advance − charges ticked 'Deduct from total' (fuel is ticked by default on a new bill; transport and extra are not).\n" +
       "Amounts are rounded to the paisa.",
   },
   {
@@ -397,7 +398,7 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
     title: "Recording a customer payment",
     keywords: ["payment", "paisa aaya", "payment receive", "give money", "jama", "received", "partial payment", "paid", "unpaid"],
     body:
-      "Open the bill and tap Give Money. Enter the amount (it starts as the full pending amount), the date, the method (for example cash, UPI or bank) and notes. " +
+      "Open the bill and tap Mark as Paid. Enter the amount or tick Full payment, then the date, the method (for example cash, UPI or bank) and a note (for example which bank account received it). " +
       "You can record several part payments. The amount cannot be more than what is pending. The bill shows Unpaid, Partial or Paid automatically.",
   },
   {
@@ -480,12 +481,13 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
     title: "Dashboard figures: Revenue, Received, Total, Pending",
     keywords: ["dashboard", "home", "revenue", "amount received", "total amount", "pending amount", "kitna aaya", "kamai", "hisab"],
     body:
-      "The Home dashboard shows:\n" +
-      "- Revenue: bills made this month, including GST.\n" +
-      "- Amount Received: all payments recorded so far.\n" +
-      "- Total Amount: bills dated in the chosen dates and monthly rental, plus approved work in those dates not yet billed (valued at site rates). Its Detail button shows each part.\n" +
-      "- Pending Amount: Total Amount minus what has been paid on those bills. All-time pending is written under the filter.\n" +
-      "It also shows hours worked, salary due, top customers, trends and alerts.",
+      "The date filter at the top of Home applies to every figure below it; it starts on this month.\n" +
+      "- Revenue: bills dated in the chosen dates, including GST, plus monthly rental. Its Detail button shows the parts, and the work not billed yet.\n" +
+      "- Amount Received: payments dated in the chosen dates.\n" +
+      "- Total Amount: Revenue plus approved work in those dates not yet billed (valued at site rates). Its Detail button shows each part.\n" +
+      "- Pending Amount: Total Amount minus what has been paid on those bills. Its Detail button shows the parts and which customers owe. All-time pending is written under the filter.\n" +
+      "The Collection Summary's Detail button lists each customer with a bill in those dates: name, received and remaining.\n" +
+      "The charts, hours, profit, collection summary, top customers and recent activity follow the same dates. Total Customers and alerts do not.",
   },
   {
     id: "dashboard.profit",
@@ -501,10 +503,10 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
     keywords: ["mismatch", "different", "match nahi", "alag", "galat total", "pending different", "hours different", "reconcile"],
     body:
       "Different screens measure different things:\n" +
-      "- Dashboard Revenue is bills made this month, including GST.\n" +
+      "- Dashboard figures are for the dates chosen at the top of Home; Revenue is by bill date, including GST.\n" +
       "- Site Analysis values approved work by work date, excluding GST and bill charges, and does not include Summary or Direct bills.\n" +
       "- Customer and dashboard Pending include work not billed yet.\n" +
-      "- Dashboard hours can include readings still waiting for approval.\n" +
+      "- An operator's reading counts in the hours once it is approved.\n" +
       "Hours put on a Summary or Direct bill still count as unbilled work, so they can be counted twice.",
   },
 
@@ -512,15 +514,27 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
   {
     id: "settings",
     title: "Settings",
-    keywords: ["settings", "letterhead", "logo", "signature", "bank account", "business profile", "gst number", "operator language", "business code"],
+    keywords: ["settings", "letterhead", "logo", "signature", "bank account", "qr code", "business profile", "gst number", "operator language", "business code"],
     body:
       "Settings contains:\n" +
       "- Business Profile: name, owner, phone, address, GST number, default service interval and alert threshold.\n" +
       "- Bill Letterhead: logos, signature, tagline and colour.\n" +
       "- Bank Accounts: add accounts and set the default for GST and for Non-GST bills. You can add or delete accounts here, not edit them.\n" +
+      "- Payment QR Code: the picture customers scan to pay. Choose whether GST bills, Non-GST bills or both always get it; you can also tick Add my QR code on each bill.\n" +
+      "- GST Tax List: the taxes offered on GST bills. Add, edit or turn taxes on and off; bills already made do not change.\n" +
       "- Operator Language.\n" +
       "- Business Code: share it with operators so they can join.\n" +
       "- App Lock PIN, Change Password and Sign Out Everywhere.",
+  },
+  {
+    id: "backup",
+    title: "Backup and restore of data",
+    keywords: ["backup", "restore", "data loss", "data recover", "download data", "export data", "wapas"],
+    body:
+      "Tap the gear icon at the top. Backup Data saves one file with all your records; keep it somewhere safe such as Google Drive. " +
+      "Restore Data replaces the current records with those in a backup file, so anything added after that backup is removed. " +
+      "A backup can only be restored into the same business account. Operator PINs are not in the file: operators who still exist keep theirs, others need a new PIN. " +
+      "The app does not make these backup files automatically.",
   },
   {
     id: "account.login",

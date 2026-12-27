@@ -353,10 +353,11 @@ describe("what the operator portal sees", () => {
     const own = await createTenant("portal-admin-work");
     try {
       const m = await newMachine(own);
-      await newActiveSession(own, m.id);
+      // Dated today: the history only reaches a month back, so a fixed date
+      // (it used to be 1 Oct 2026) silently fell out of the window as time passed.
+      await newActiveSession(own, m.id, { startDate: new Date() });
 
-      // Seen from soon after the job's fixed date (1 Oct 2026), so this does not expire.
-      const since = operatorHistorySince(new Date("2026-10-15"));
+      const since = operatorHistorySince();
       const adminWork = await listRecentAdminWork(own.operatorId, m.id, since, own.businessId);
       expect(adminWork).toHaveLength(1);
       expect(adminWork[0]).toMatchObject({ source: "ADMIN", startHourMeter: 100 });

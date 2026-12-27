@@ -1,9 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import {
+  completeBasicService,
   createServiceRecord,
   getComponentHistory,
+  getReplacementHistory,
   listServiceHistory,
+  updateServiceRecord,
 } from "@/lib/services/serviceRecords";
 import { cleanupTenant, createTenant, type TestTenant } from "../helpers/tenant";
 import { auditRows, failed, newMachine, ok, snapshot } from "./helpers";
@@ -187,5 +190,80 @@ describe("createServiceRecord - tenant scoping", () => {
     expect(await listServiceHistory(t.businessId, foreignMachine.id)).toEqual([]);
     expect(await getComponentHistory(t.businessId, foreignMachine.id, foreignOil.id)).toEqual([]);
     expect(await listServiceHistory(other.businessId, foreignMachine.id)).toHaveLength(1);
+  });
+});
+
+describe("updateServiceRecord", () => {
+  const made = async () => {
+    const m = await newMachine(t, { currentHourMeter: 1000 });
+    const { record: r } = ok(
+      await createServiceRecord(t.businessId, t.actor, {
+        excavatorId: m.id,
+        ...record({ items: [{ serviceItemId: oil.id, action: "Serviced", cost: 100 }, { serviceItemId: filter.id, action: "Replaced", cost: 50.5 }] }),
+      }),
+    );
+    return { m, r, part: (id: string) => r.items.find((i) => i.serviceItemId === id)! };
+  };
+  const read = (id: string) => db.serviceRecord.findUniqueOrThrow({ where: { id }, include: { items: true } });
+  const same = { serviceDate: "2026-10-01", hourMeterAtService: 1000 };
+  const meterOf = async (id: string) => (await db.excavator.findUniqueOrThrow({ where: { id } })).currentHourMeter;
+
+  it("changes one replaced part, keeps the rest, and works out the total and next due hour again", async () => {
+    const { m, r, part } = await made();
+    expect(Number(r.nextServiceDueHour)).toBe(1250);
+    ok(await updateServiceRecord(t.businessId, t.actor, m.id, r.id, {
+      serviceDate: "2026-10-02", hourMeterAtService: 990,
+      items: [{ id: part(filter.id).id, serviceItemId: belt.id, action: "Replaced", cost: 75.25, brand: "Gates", notes: "" }],
+      expectedVersion: 0,
+    }));
+    const after = await read(r.id);
+    expect(after).toMatchObject({ hourMeterAtService: 990, nextServiceDueHour: 1490, version: 1 });
+    expect(after.serviceDate.toISOString().slice(0, 10)).toBe("2026-10-02");
+    expect(after.cost.toString()).toBe("175.25");
+    expect((await getReplacementHistory(t.businessId, m.id)).map((i) => [i.serviceItem.name, i.brand, i.serviceRecord.id])).toEqual([["Fan Belt", "Gates", r.id]]);
+    expect((await auditRows(t.businessId, "ServiceRecord", r.id)).map((a) => a.action)).toContain("serviceRecord.update");
+  });
+
+  it("moves the machine's meter up for a higher reading, never down", async () => {
+    const { m, r } = await made();
+    ok(await updateServiceRecord(t.businessId, t.actor, m.id, r.id, { ...same, hourMeterAtService: 1010, items: [] }));
+    expect(await meterOf(m.id)).toBe(1010);
+    ok(await updateServiceRecord(t.businessId, t.actor, m.id, r.id, { ...same, hourMeterAtService: 900, items: [] }));
+    expect(await meterOf(m.id)).toBe(1010);
+  });
+
+  it("refuses an outdated copy, another business, and parts that are not its own; nothing changes", async () => {
+    const { m, r, part } = await made();
+    const elsewhere = await made();
+    ok(await updateServiceRecord(t.businessId, t.actor, m.id, r.id, { ...same, items: [], notes: "ok" }));
+    const before = await read(r.id);
+    const item = { id: part(oil.id).id };
+    failed(await updateServiceRecord(t.businessId, t.actor, m.id, r.id, { ...same, items: [], expectedVersion: 0 }));
+    failed(await updateServiceRecord(other.businessId, other.actor, m.id, r.id, { ...same, items: [] }));
+    failed(await updateServiceRecord(t.businessId, t.actor, elsewhere.m.id, r.id, { ...same, items: [] }));
+    failed(await updateServiceRecord(t.businessId, t.actor, m.id, r.id, { ...same, items: [{ id: elsewhere.r.items[0].id, cost: 1 }] }));
+    failed(await updateServiceRecord(t.businessId, t.actor, m.id, r.id, { ...same, items: [{ ...item, serviceItemId: foreignItem.id }] }));
+    failed(await updateServiceRecord(t.businessId, t.actor, m.id, r.id, { ...same, items: [], cost: 5 }));
+    expect(await read(r.id)).toEqual(before);
+  });
+
+  it("a basic service keeps its parts and interval; its total and reading can change", async () => {
+    const m = await newMachine(t, { currentHourMeter: 1000 });
+    const basic = async (expectedMeter: number) =>
+      ok(await completeBasicService(t.businessId, t.actor, m.id, {
+        completeBasic: true, expectedMeter, engineOilAndFilter: true, fuelFilters: true, airFilter: false, wearParts: false, cost: 500, notes: "",
+      })).record;
+    const first = await basic(1000);
+    await db.excavator.update({ where: { id: m.id }, data: { currentHourMeter: 1400 } });
+    const second = await basic(1400);
+    const interval = first.nextServiceDueHour! - 1000;
+
+    ok(await updateServiceRecord(t.businessId, t.actor, m.id, second.id, { ...same, hourMeterAtService: 1390, cost: 620.5, items: [{ id: second.items[0].id, brand: "Shell" }] }));
+    const after = await read(second.id);
+    expect(after).toMatchObject({ hourMeterAtService: 1390, nextServiceDueHour: 1390 + interval });
+    expect(after.cost.toString()).toBe("620.5");
+    expect(after.items.map((i) => i.brand)).toContain("Shell");
+    failed(await updateServiceRecord(t.businessId, t.actor, m.id, second.id, { ...same, hourMeterAtService: 1000, items: [] }));
+    failed(await updateServiceRecord(t.businessId, t.actor, m.id, second.id, { ...same, hourMeterAtService: 1390, items: [{ id: second.items[0].id, action: "Not Done" }] }));
   });
 });

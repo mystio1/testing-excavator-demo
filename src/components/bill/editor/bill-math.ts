@@ -8,10 +8,14 @@
  * source of truth: it re-validates and recomputes everything on save.
  */
 import { todayLocal } from "@/lib/utils/dates";
-import { fromPaise, gstTaxPaise, lineAmountPaise, lineAmountRupees, toPaise } from "../money-preview";
+import type { RecordedLine } from "@/lib/services/recordedLines";
+import type { TaxOption } from "@/lib/tax";
+import { customPaise, customParts, customPayload, customProblem, roundPaise, type CustomRow } from "../bill-extras";
+import { billedTools, meterProblem, meterValue } from "../other-tools";
+import { otherToolsProblem } from "@/lib/direct-tools";
+import { previewTax, taxIdForServer, type TaxedPart } from "../tax-preview";
+import { fromPaise, lineAmountPaise, lineAmountRupees, toPaise } from "../money-preview";
 import type { BillFields, BillTotals, BillType, DirectFields, QuickFillParams, Row } from "./types";
-
-export const TAX_RATES = [5, 12, 18, 28] as const;
 
 /** Quick Fill creates at most this many days per machine, so a typo'd year
  * cannot freeze the page. */
@@ -42,12 +46,43 @@ export function daysBetween(from: string, to: string): string[] {
 
 export const rowAmount = (r: Pick<Row, "hours" | "rate">): number => lineAmountRupees(num(r.hours), num(r.rate));
 
+/** The tax a row is billed with: its own, or the bill's. */
+export const rowTaxId = (row: Pick<Row, "taxId">, fields: Pick<BillFields, "taxId">): string => row.taxId ?? fields.taxId;
+
+/** The tax on charges and discount: its own, or the first row's. */
+export const chargesTaxId = (rows: Row[], fields: Pick<BillFields, "taxId" | "chargesTaxId">): string =>
+  fields.chargesTaxId ?? (rows[0] ? rowTaxId(rows[0], fields) : fields.taxId);
+
+/** The one tax every row has, or null when they differ. */
+export function commonTaxId(rows: Pick<Row, "taxId">[], fields: Pick<BillFields, "taxId">): string | null {
+  const used = new Set(rows.map((r) => rowTaxId(r, fields)));
+  return used.size === 0 ? fields.taxId : used.size === 1 ? [...used][0] : null;
+}
+
+type ChargeFields = Pick<
+  BillFields,
+  "transport" | "fuel" | "extra" | "bucket" | "breaker" | "discount" | "deductTransport" | "deductFuel" | "deductExtra"
+>;
+/** The charges typed in, in paise: added to the bill, or deducted from its total. */
+const chargeLines = (f: ChargeFields, deducted: boolean) =>
+  [
+    { label: "Transport", paise: toPaise(num(f.transport)), deduct: f.deductTransport },
+    { label: "Fuel", paise: toPaise(num(f.fuel)), deduct: f.deductFuel },
+    { label: "Extra", paise: toPaise(num(f.extra)), deduct: f.deductExtra },
+    { label: "Bucket Charge", paise: toPaise(num(f.bucket)), deduct: false },
+    { label: "Breaker Charge", paise: toPaise(num(f.breaker)), deduct: false },
+  ].filter((c) => c.paise !== 0 && c.deduct === deducted);
+/** Added charges or a discount typed in, so they need a tax of their own. */
+export const hasCharges = (fields: ChargeFields): boolean =>
+  chargeLines(fields, false).length > 0 || toPaise(num(fields.discount)) !== 0;
+
 // ---- totals ---------------------------------------------------------------
 
 export function computeTotals(input: {
   isDirect: boolean;
   rows: Row[];
   direct: DirectFields;
+  taxes: TaxOption[];
   fields: Pick<
     BillFields,
     | "transport"
@@ -56,16 +91,28 @@ export function computeTotals(input: {
     | "bucket"
     | "breaker"
     | "discount"
+    | "deductTransport"
+    | "deductFuel"
+    | "deductExtra"
     | "billType"
-    | "gstPercentage"
+    | "taxId"
+    | "chargesTaxId"
     | "dieselLiters"
     | "dieselRate"
     | "deductDiesel"
-  >;
+  > &
+    Partial<Pick<BillFields, "roundToRupee">>;
+  /** Items that are not machine hours (not on direct bills). */
+  custom?: CustomRow[];
+  interState?: boolean | null;
 }): BillTotals {
-  const { isDirect, rows, direct, fields } = input;
+  const { isDirect, rows, direct, fields, taxes, custom = [], interState } = input;
+  const customTotal = isDirect ? 0 : customPaise(custom);
+  // A direct bill has transport only.
+  const charged = isDirect ? { ...fields, fuel: "", extra: "", bucket: "", breaker: "" } : fields;
+  const charges = chargeLines(charged, false).reduce((s, c) => s + c.paise, 0);
+  const deductions = chargeLines(charged, true);
   let subtotal: number;
-  let charges: number;
   let discount = 0;
   // Diesel the customer supplied is an advance, so it comes off AFTER tax.
   const dieselAdvance = fields.deductDiesel
@@ -74,37 +121,47 @@ export function computeTotals(input: {
   if (isDirect) {
     subtotal =
       lineAmountPaise(num(direct.bucketHours), num(direct.bucketRate)) +
-      lineAmountPaise(num(direct.breakerHours), num(direct.breakerRate));
-    charges = toPaise(num(fields.transport));
+      lineAmountPaise(num(direct.breakerHours), num(direct.breakerRate)) +
+      billedTools(direct.otherTools).reduce((s, t) => s + lineAmountPaise(t.hours, t.rate), 0);
   } else {
-    subtotal = rows.reduce((s, r) => s + lineAmountPaise(num(r.hours), num(r.rate)), 0);
-    charges =
-      toPaise(num(fields.transport)) +
-      toPaise(num(fields.fuel)) +
-      toPaise(num(fields.extra)) +
-      toPaise(num(fields.bucket)) +
-      toPaise(num(fields.breaker));
+    subtotal = rows.reduce((s, r) => s + lineAmountPaise(num(r.hours), num(r.rate)), customTotal);
     discount = toPaise(num(fields.discount));
   }
   const taxable = subtotal + charges - discount;
-  const tax = fields.billType === "GST" ? gstTaxPaise(taxable, fields.gstPercentage) : 0;
+  const parts: TaxedPart[] = isDirect
+    ? [{ taxId: fields.taxId, paise: taxable }]
+    : [
+        ...rows.map((r) => ({ taxId: rowTaxId(r, fields), paise: lineAmountPaise(num(r.hours), num(r.rate)) })),
+        ...customParts(custom, fields.taxId),
+      ];
+  if (!isDirect && hasCharges(fields)) parts.push({ taxId: chargesTaxId(rows, fields), paise: charges - discount });
+  const { taxPaise: tax, lines: taxLines, problem: taxProblem } = previewTax(fields.billType, parts, taxes, interState);
   // Hours are summed in hundredths so 8.1 + 8.2 reads 16.3, not 16.299999999999997.
   const hours = rows.reduce((s, r) => s + toPaise(num(r.hours)), 0);
+  const { total, roundOff } = roundPaise(
+    deductions.reduce((s, d) => s - d.paise, taxable + tax - dieselAdvance),
+    !!fields.roundToRupee,
+  );
   return {
     subtotal: fromPaise(subtotal),
+    custom: fromPaise(customTotal),
     charges: fromPaise(charges),
+    deductions: deductions.map((d) => ({ label: d.label, amount: fromPaise(d.paise) })),
     discount: fromPaise(discount),
     taxable: fromPaise(taxable),
     tax: fromPaise(tax),
+    taxLines,
+    taxProblem,
     hours: fromPaise(hours),
     dieselAdvance: fromPaise(dieselAdvance),
-    total: fromPaise(taxable + tax - dieselAdvance),
+    roundOff: fromPaise(roundOff),
+    total: fromPaise(total),
   };
 }
 
 // ---- validation -----------------------------------------------------------
 
-/** Editing a bill, or any GST bill, always needs a typed bill number; a new
+/** Editing a bill always needs a bill number and a GST bill offers a box for one; a new
  * non-GST bill is numbered automatically unless the user opts to type one. */
 export function billNumberEntry(mode: "create" | "edit", billType: BillType): "typed" | "auto-or-manual" {
   return mode === "edit" || billType === "GST" ? "typed" : "auto-or-manual";
@@ -122,19 +179,28 @@ export function submitBlocker(input: {
   isDirect: boolean;
   fields: Pick<BillFields, "customerId" | "billType" | "manualNumber" | "billNumber">;
   rows: Row[];
+  custom?: CustomRow[];
 }): string | null {
-  const { mode, isDirect, fields, rows } = input;
+  const { mode, isDirect, fields, rows, custom = [] } = input;
   if (!fields.customerId) return "Choose a customer";
   if (!isDirect) {
-    if (rows.length === 0) return "Add at least one row";
+    if (rows.length === 0 && custom.length === 0) return "Add at least one row";
     if (rows.some(r => !r.attachment || num(r.rate) < 0.01)) return "Choose a tool and enter a rate on every row";
     if (rows.some((r) => !r.excavatorId || !r.siteName.trim() || num(r.hours) <= 0)) {
       return "Every row needs a machine, a site and hours";
     }
   }
-  if (numberIsTyped(mode, fields) && fields.billNumber.trim() === "") return "Enter the bill number";
+  const problem = isDirect ? null : customProblem(custom);
+  if (problem) return problem;
+  // A new GST bill left blank gets the next number of its financial year.
+  const blankAllowed = mode === "create" && fields.billType === "GST";
+  if (numberIsTyped(mode, fields) && !blankAllowed && fields.billNumber.trim() === "") return "Enter the bill number";
   return null;
 }
+
+/** The same for the parts only a direct bill has. */
+export const directBlocker = (d: DirectFields): string | null =>
+  otherToolsProblem(billedTools(d.otherTools)) ?? meterProblem(d.startMeter, d.endMeter);
 
 // ---- request body ---------------------------------------------------------
 
@@ -146,25 +212,34 @@ export function buildPayload(input: {
   fields: BillFields;
   direct: DirectFields;
   rows: Row[];
+  custom?: CustomRow[];
+  draft?: boolean;
 }): Record<string, unknown> {
-  const { mode, isDirect, fields: f, direct, rows } = input;
+  const { mode, isDirect, fields: f, direct, rows, custom = [], draft } = input;
   // A new non-GST bill is numbered by the server unless the user chose to type
   // a number; whatever sits in the box (say, from a GST bill typed earlier and
   // since switched away from) must not become the number.
+  const isGst = f.billType === "GST";
   const common = {
     customerId: f.customerId,
     billDate: f.billDate,
     billType: f.billType,
     billNumber: numberIsTyped(mode, f) ? f.billNumber.trim() || undefined : undefined,
-    gstPercentage: f.billType === "GST" ? f.gstPercentage : undefined,
+    taxId: isGst ? taxIdForServer(f.taxId) : undefined,
     buyerGstin: f.buyerGstin.trim() || undefined,
     bankAccountId: f.bankAccountId || undefined,
+    showQr: f.showQr,
     notes: f.notes.trim() || undefined,
     showCustomerPhone: f.showCustomerPhone,
     transportCharges: num(f.transport),
+    deductTransport: f.deductTransport,
     dieselLiters: num(f.dieselLiters),
     dieselPricePerLiter: num(f.dieselRate),
     deductDiesel: f.deductDiesel,
+    // Blank on a new bill: the customer's payment terms. Blank on an edit: no due date.
+    dueDate: f.dueDate || (mode === "edit" ? null : undefined),
+    roundToRupee: f.roundToRupee,
+    draft: draft || undefined,
   };
   if (isDirect) {
     return {
@@ -176,6 +251,9 @@ export function buildPayload(input: {
       bucketRate: num(direct.bucketRate),
       breakerHours: num(direct.breakerHours),
       breakerRate: num(direct.breakerRate),
+      otherTools: billedTools(direct.otherTools),
+      startMeter: meterValue(direct.startMeter),
+      endMeter: meterValue(direct.endMeter),
     };
   }
   return {
@@ -189,9 +267,16 @@ export function buildPayload(input: {
       toDate: r.toDate,
       hours: num(r.hours),
       ratePerHour: num(r.rate),
+      taxId: isGst ? taxIdForServer(rowTaxId(r, f)) : undefined,
     })),
+    chargesTaxId: isGst && hasCharges(f) ? taxIdForServer(chargesTaxId(rows, f)) : undefined,
+    customItems: customPayload(custom, isGst, f.taxId),
+    siteName: f.siteName?.trim() ?? undefined,
+    kind: mode === "create" ? f.kind : undefined,
     fuelCharges: num(f.fuel),
     extraCharges: num(f.extra),
+    deductFuel: f.deductFuel,
+    deductExtra: f.deductExtra,
     bucketCharge: num(f.bucket),
     breakerCharge: num(f.breaker),
     discount: num(f.discount),
@@ -221,6 +306,7 @@ export function newRowFrom(prev: Row | undefined, ctx: RowContext): Row {
     hours: prev?.hours ?? "",
     rate: prev?.rate ?? "",
     attachment: prev?.attachment ?? "",
+    taxId: prev?.taxId,
   };
 }
 
@@ -270,6 +356,47 @@ export function pasteDown(
     next[idx] = { ...next[idx], [col]: v };
   });
   return next;
+}
+
+/** Rows for recorded work: one per day, or one per machine + site + tool + rate over the whole
+ * period. Work a row already covers (same machine and tool on that day) is left out. */
+export function recordedRows(
+  lines: RecordedLine[],
+  existing: Row[],
+  perDay: boolean,
+  makeKey: () => number,
+): { rows: Row[]; added: RecordedLine[] } {
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const added = lines.filter(
+    (l) =>
+      !existing.some(
+        (r) =>
+          r.excavatorId === l.excavatorId &&
+          same(r.attachment, l.attachment) &&
+          same(r.siteName, l.siteName) &&
+          r.fromDate <= l.date &&
+          l.date <= r.toDate,
+      ),
+  );
+  const groups = new Map<string, RecordedLine[]>();
+  for (const l of added) {
+    const key = JSON.stringify([l.excavatorId, l.siteName, l.attachment, l.rate, perDay ? l.date : ""]);
+    groups.set(key, [...(groups.get(key) ?? []), l]);
+  }
+  const rows = [...groups.values()].map((g) => {
+    const dates = g.map((l) => l.date).sort();
+    return {
+      key: makeKey(),
+      excavatorId: g[0].excavatorId,
+      siteName: g[0].siteName,
+      fromDate: dates[0],
+      toDate: dates[dates.length - 1],
+      hours: String(fromPaise(g.reduce((s, l) => s + toPaise(l.hours), 0))),
+      rate: g[0].rate ? String(g[0].rate) : "",
+      attachment: g[0].attachment,
+    };
+  });
+  return { rows, added };
 }
 
 /** The rows Quick Fill adds: one per day per machine, or one per machine for the

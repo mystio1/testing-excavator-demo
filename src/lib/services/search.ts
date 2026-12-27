@@ -24,9 +24,18 @@ const searchers = {
       },
       orderBy: [{ name: "asc" }, { id: "asc" }],
       ...pageArgs(page),
-      select: { id: true, name: true, machineNumber: true, status: true },
+      select: {
+        id: true,
+        name: true,
+        machineNumber: true,
+        status: true,
+        monthlyHires: { where: { end: null }, take: 1, select: { id: true } },
+      },
     });
-    return toPage(rows, page.limit);
+    return toPage(
+      rows.map(({ monthlyHires, ...row }) => ({ ...row, monthlyMode: monthlyHires.length > 0 })),
+      page.limit,
+    );
   },
   customers: async (businessId: string, q: string, page: PageParams) => {
     const rows = await db.customer.findMany({

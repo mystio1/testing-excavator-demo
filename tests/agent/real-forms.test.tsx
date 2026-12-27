@@ -408,7 +408,7 @@ describe("finishing a job through the real dialog", () => {
 
 describe("adding a day's reading through the real dialog", () => {
   it("sends the meter and the diesel in litres", async () => {
-    render(<AddDailyLogDialog excavatorId="ex_1" workSessionId="ws_1" currentHourMeter={1200} />);
+    render(<AddDailyLogDialog excavatorId="ex_1" job={{ id: "ws_1", startHourMeter: 1200, dailyLogs: [] }} />);
 
     const outcome = await executePlan(
       planFor("reading.add", {
@@ -432,7 +432,7 @@ describe("adding a day's reading through the real dialog", () => {
   });
 
   it("leaves diesel out rather than zeroing it when none was mentioned", async () => {
-    render(<AddDailyLogDialog excavatorId="ex_1" workSessionId="ws_1" currentHourMeter={1200} />);
+    render(<AddDailyLogDialog excavatorId="ex_1" job={{ id: "ws_1", startHourMeter: 1200, dailyLogs: [] }} />);
     await executePlan(
       planFor("reading.add", { machine: "Komatsu PC200", date: "2026-10-23", endHourMeter: 1208, tool: "Bucket" }),
       () => undefined,

@@ -403,7 +403,7 @@ const salaryBreakdownExact = cache(async function salaryBreakdownExact(businessI
           new Date(),
         ).exact.outstanding
       : null;
-    return { operatorId: op.id, baseSalary, bonus: thisMonth.bonus, payable, outstanding };
+    return { operatorId: op.id, startsFrom: salaryStartsFrom, baseSalary, bonus: thisMonth.bonus, payable, outstanding };
   });
 });
 
@@ -415,6 +415,12 @@ export async function getSalaryBreakdownForMonth(businessId: string, year: numbe
     bonus: toMoney(op.bonus),
     payable: toMoney(op.payable),
   }));
+}
+
+/** What each operator costs in a full month, and the day their salary starts — for the profit figures. */
+export async function getSalaryCostsForMonth(businessId: string, year: number, month: number) {
+  const breakdown = await salaryBreakdownExact(businessId, year, month);
+  return breakdown.map((op) => ({ startsFrom: op.startsFrom, baseSalary: toMoney(op.baseSalary), bonus: toMoney(op.bonus) }));
 }
 
 /** Sum of every operator's current-month remaining payable (already

@@ -8,10 +8,10 @@ import { Input } from "@/components/ui/input";
 import { formatCurrency } from "@/lib/utils/currency";
 import { rowAmount } from "./bill-math";
 import { BillItemCard } from "./bill-item-card";
-import { BillItemRow, GRID_COLS, GRID_MIN_REM } from "./bill-item-row";
+import { BillItemRow, GRID_COLS, GRID_COLS_TAX, GRID_MIN_REM, GRID_MIN_REM_TAX } from "./bill-item-row";
 import { Field } from "./form-parts";
 import { useWideContainer } from "./use-viewport";
-import type { BillFormOptions, BillTotals, Row, RowOps } from "./types";
+import type { BillFormOptions, BillTotals, Row, RowOps, RowTax } from "./types";
 
 /** The bill's lines. Where the card has room for every column (a desktop window
  * beside the sidebar) it is an Excel-like table (Enter moves down a column,
@@ -24,14 +24,18 @@ export function BillItemsSection({
   totals,
   ops,
   gridRef,
+  tax,
 }: {
   rows: Row[];
   excavators: BillFormOptions["excavators"];
   totals: BillTotals;
   ops: RowOps;
   gridRef: RefObject<HTMLDivElement | null>;
+  tax: RowTax;
 }) {
-  const { ref: measureRef, wide: isTable } = useWideContainer(GRID_MIN_REM);
+  const cols = tax ? GRID_COLS_TAX : GRID_COLS;
+  const minRem = tax ? GRID_MIN_REM_TAX : GRID_MIN_REM;
+  const { ref: measureRef, wide: isTable } = useWideContainer(minRem);
   const [bulkRate, setBulkRate] = useState("");
   const emptyHint = "No rows yet — use Quick Fill above or add a row.";
 
@@ -83,8 +87,8 @@ export function BillItemsSection({
         <div ref={measureRef} className="@container">
           {isTable ? (
             <div ref={gridRef} className="-mx-2 overflow-x-auto px-2">
-              <div style={{ minWidth: `${GRID_MIN_REM}rem` }}>
-                <div className={`grid ${GRID_COLS} gap-1 pb-1 text-xs font-semibold text-muted-foreground`}>
+              <div style={{ minWidth: `${minRem}rem` }}>
+                <div className={`grid ${cols} gap-1 pb-1 text-xs font-semibold text-muted-foreground`}>
                   <span>Machine</span>
                   <span>Site</span>
                   <span>From</span>
@@ -92,19 +96,21 @@ export function BillItemsSection({
                   <span>Hours</span>
                   <span>Rate</span>
                   <span>Tool</span>
+                  {tax && <span>Tax</span>}
                   <span className="text-right">Amount</span>
                   <span />
                 </div>
                 {rows.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">{emptyHint}</p>}
                 {rows.map((r, i) => (
-                  <BillItemRow key={r.key} row={r} index={i} excavators={excavators} amount={rowAmount(r)} ops={ops} />
+                  <BillItemRow key={r.key} row={r} index={i} excavators={excavators} amount={rowAmount(r)} ops={ops} tax={tax} />
                 ))}
                 {rows.length > 0 && (
-                  <div className={`grid ${GRID_COLS} gap-1 border-t pt-2 text-sm font-bold`}>
+                  <div className={`grid ${cols} gap-1 border-t pt-2 text-sm font-bold`}>
                     <span className="col-span-4">Total</span>
                     <span className="tabular-nums">{totals.hours}</span>
                     <span />
                     <span />
+                    {tax && <span />}
                     <span className="text-right tabular-nums">{formatCurrency(totals.subtotal)}</span>
                     <span />
                   </div>
@@ -124,6 +130,7 @@ export function BillItemsSection({
                       excavators={excavators}
                       amount={rowAmount(r)}
                       ops={ops}
+                      tax={tax}
                     />
                   ))}
                 </ul>

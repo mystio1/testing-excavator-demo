@@ -75,12 +75,12 @@ function hasTransparency(ctx: CanvasRenderingContext2D, width: number, height: n
  * JPEG / WebP is used as it is; anything bigger is scaled to ~800 px and
  * re-encoded (PNG kept for transparent logos when it fits, otherwise JPEG at
  * ~0.85 quality). Throws an Error with a user-facing message. */
-async function prepareImage(file: File): Promise<string> {
+export async function prepareImage(file: File, maxBytes = MAX_INPUT_BYTES): Promise<string> {
   if (file.type === "image/svg+xml" || /\.svgz?$/i.test(file.name)) {
     throw new Error("SVG images are not supported — please choose a PNG, JPG or WebP picture.");
   }
-  if (file.size > MAX_INPUT_BYTES) {
-    throw new Error("That file is too large — please choose a picture under 15 MB.");
+  if (file.size > maxBytes) {
+    throw new Error(`That file is too large — please choose a picture under ${maxBytes / 1024 / 1024} MB.`);
   }
 
   const objectUrl = URL.createObjectURL(file);
@@ -122,13 +122,22 @@ export function ImageUploadField({
   label,
   defaultValue,
   shape = "square",
+  maxBytes,
+  onChange,
 }: {
   name: string;
   label: string;
   defaultValue?: string | null;
   shape?: "square" | "wide";
+  /** Largest file that may be picked; the default allows an ordinary phone photo. */
+  maxBytes?: number;
+  onChange?: (value: string) => void;
 }) {
-  const [value, setValue] = useState(defaultValue ?? "");
+  const [value, setStored] = useState(defaultValue ?? "");
+  const setValue = (next: string) => {
+    setStored(next);
+    onChange?.(next);
+  };
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -141,7 +150,7 @@ export function ImageUploadField({
     setError("");
     setBusy(true);
     try {
-      const dataUrl = await prepareImage(file);
+      const dataUrl = await prepareImage(file, maxBytes);
       // The same check the server runs, so what is sent is accepted.
       const check = inspectLetterheadImage(dataUrl);
       if (!check.ok) throw new Error(check.message);

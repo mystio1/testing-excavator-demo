@@ -240,7 +240,7 @@ export function CurrentWorkTab({
           </div>
 
           <div className="flex gap-2 pt-2">
-            <AddDailyLogDialog excavatorId={excavatorId} workSessionId={activeWork.id} currentHourMeter={currentHourMeter} />
+            <AddDailyLogDialog excavatorId={excavatorId} job={activeWork} />
             <StopWorkDialog
               excavatorId={excavatorId}
               workSessionId={activeWork.id}

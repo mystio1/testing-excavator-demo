@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { StartReadingInput } from "@/components/start-reading";
 import { AttachmentPicker } from "@/components/attachment-picker";
 import { todayLocal } from "@/lib/utils/dates";
 import { ot, otMsg, type OperatorLang } from "@/lib/i18n/operator";
@@ -103,18 +104,8 @@ export function EditWorkDialog({
             <Label htmlFor={`edit-startHourMeter-${requestId}`} className="text-base">
               {t("editWork.startingHourMeter")}
             </Label>
-            <Input
-              key={startHourMeter}
-              id={`edit-startHourMeter-${requestId}`}
-              name="startHourMeter"
-              type="number"
-              step="0.1"
-              min="0"
-              defaultValue={startHourMeter}
-              required
-              className="h-12 text-base"
-              autoFocus
-            />
+            <StartReadingInput id={`edit-startHourMeter-${requestId}`} name="startHourMeter" locked value={startHourMeter} required />
+            <p className="text-sm text-muted-foreground">{t("reading.follows")}</p>
           </div>
 
           <div className="flex flex-col gap-2">
@@ -160,7 +151,7 @@ export function EditWorkDialog({
                 id={`edit-endHourMeter-${requestId}`}
                 name="endHourMeter"
                 type="number"
-                step="0.1"
+                step="0.01"
                 min="0"
                 defaultValue={endHourMeter ?? undefined}
                 required

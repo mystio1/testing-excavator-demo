@@ -1,9 +1,11 @@
 import crypto from "crypto";
 import { MIN_SUPPORT_REASON } from "@/lib/validation/support";
 import { Prisma } from "@/generated/prisma/client";
+import { DEFAULT_BRANDING } from "@/lib/bill-themes";
 import { fail, type ErrorCode } from "@/lib/api-error";
 import { recordAudit } from "@/lib/audit";
 import { appUrl } from "@/lib/config";
+import { seedTaxes } from "@/lib/services/taxes";
 import { db } from "@/lib/db";
 import { sendPasswordResetEmail } from "@/lib/email";
 import { logger } from "@/lib/logger";
@@ -63,12 +65,15 @@ export async function registerBusiness(input: z.infer<typeof registerSchema>) {
   const passwordHash = await hashPassword(input.password);
 
   try {
-    const business = await db.business.create({
+    const business = await db.$transaction(async (tx) => {
+      const created = await tx.business.create({
       data: {
         name: input.businessName,
         ownerName: input.ownerName,
         phone: input.phone,
         code,
+        // New businesses start on the Classic theme; businesses from before themes keep their layout.
+        billBranding: DEFAULT_BRANDING,
         users: {
           create: {
             name: input.ownerName,
@@ -90,6 +95,9 @@ export async function registerBusiness(input: z.infer<typeof registerSchema>) {
           create: DEFAULT_TRANSACTION_CATEGORIES.map((name) => ({ name, isDefault: true })),
         },
       },
+      });
+      await seedTaxes(tx, created.id);
+      return created;
     });
     return { businessId: business.id } as const;
   } catch (err) {

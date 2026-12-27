@@ -164,7 +164,7 @@ describe("customer list pagination", () => {
   it("the options list is complete, name-ordered and documented as bounded", async () => {
     const options = await listCustomerOptions(tenant.businessId);
     expect(options.map((o) => o.name)).toEqual(["Alpha", "Bravo", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Test Customer"]);
-    expect(Object.keys(options[0]).sort()).toEqual(["companyName", "gstNumber", "id", "name"]);
+    expect(Object.keys(options[0]).sort()).toEqual(["companyName", "gstNumber", "id", "name", "paymentTermsDays", "state"]);
     expect(CUSTOMER_OPTIONS_MAX).toBe(1000);
   });
 

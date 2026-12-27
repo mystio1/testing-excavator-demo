@@ -1,6 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { fail } from "@/lib/api-error";
+import { LIVE_BILL } from "@/lib/services/billLifecycle";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { dec, round2, sum } from "@/lib/money";
 import { LEGACY_LIMIT, pageArgs, toPage, type PageParams } from "@/lib/pagination";
@@ -132,6 +133,12 @@ async function getCustomerListSummary(
   };
 }
 
+/** undefined leaves the saved value alone. */
+const billingFields = (input: AddCustomerInput) => ({
+  state: input.state === undefined ? undefined : input.state || null,
+  paymentTermsDays: input.paymentTermsDays,
+});
+
 export async function createCustomer(
   businessId: string,
   actor: AuditActor,
@@ -147,6 +154,7 @@ export async function createCustomer(
         companyName: input.companyName || null,
         address: input.address || null,
         gstNumber: input.gstNumber || null,
+        ...billingFields(input),
       },
     });
     await recordAudit(tx, {
@@ -171,7 +179,7 @@ export const CUSTOMER_OPTIONS_MAX = 1000;
 export async function listCustomerOptions(businessId: string) {
   return db.customer.findMany({
     where: { businessId, isArchived: false },
-    select: { id: true, name: true, companyName: true, gstNumber: true },
+    select: { id: true, name: true, companyName: true, gstNumber: true, state: true, paymentTermsDays: true },
     orderBy: [{ name: "asc" }, { id: "asc" }],
     take: CUSTOMER_OPTIONS_MAX,
   });
@@ -210,6 +218,7 @@ export async function updateCustomer(
         companyName: input.companyName || null,
         address: input.address || null,
         gstNumber: input.gstNumber || null,
+        ...billingFields(input),
         version: { increment: 1 },
       },
     });
@@ -267,7 +276,7 @@ export type CustomerHistoryFilters = {
 export async function getCustomerDetail(businessId: string, id: string, filters: CustomerHistoryFilters = {}) {
   const customer = await db.customer.findFirst({
     where: { id, businessId },
-    include: { bills: { where: { businessId }, select: { totalAmount: true, paidAmount: true } } },
+    include: { bills: { where: { businessId, ...LIVE_BILL }, select: { totalAmount: true, paidAmount: true } } },
   });
   if (!customer) return null;
 

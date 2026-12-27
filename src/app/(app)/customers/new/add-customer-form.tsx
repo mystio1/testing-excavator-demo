@@ -9,6 +9,7 @@ import { useApiForm } from "@/lib/use-api-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { CustomerBillingFields, readCustomerBilling } from "@/components/billing-fields";
 import { Card, CardContent } from "@/components/ui/card";
 
 export function AddCustomerForm() {
@@ -36,6 +37,7 @@ export function AddCustomerForm() {
       companyName: fd.get("companyName"),
       address: fd.get("address"),
       gstNumber: fd.get("gstNumber"),
+      ...readCustomerBilling(fd),
     });
   }
 
@@ -73,6 +75,7 @@ export function AddCustomerForm() {
             </Label>
             <Input id="gstNumber" name="gstNumber" className="h-12 text-base" />
           </div>
+          <CustomerBillingFields />
           {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
           <Button type="submit" size="lg" className="h-12 text-base" disabled={pending} data-agent-id="new-customer-submit">
             {pending ? "Saving..." : "Save Customer"}

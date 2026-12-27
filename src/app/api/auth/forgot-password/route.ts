@@ -1,20 +1,9 @@
-import { after } from "next/server";
+import { runAfterResponse } from "@/lib/after-response";
 import { enforceAuthLimits, forgotPasswordRules } from "@/lib/auth-throttle";
 import { clientIp } from "@/lib/rateLimit";
 import { requestPasswordResetQuietly } from "@/lib/services/auth";
 import { json, parseBody, withApi } from "@/lib/with-api";
 import { forgotPasswordSchema } from "@/lib/validation/auth";
-
-/** Runs `task` once the response has been sent. Outside a Next request scope
- * (unit tests, scripts) `after()` is unavailable and the task just runs in the
- * background instead. */
-function runAfterResponse(task: () => Promise<void>) {
-  try {
-    after(task);
-  } catch {
-    void task();
-  }
-}
 
 export const POST = withApi("auth.forgotPassword", async (req) => {
   const input = await parseBody(req, forgotPasswordSchema);

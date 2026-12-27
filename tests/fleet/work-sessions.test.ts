@@ -49,6 +49,7 @@ describe("startWork / stopWork", () => {
         siteName: "  kharadi  ",
         startDate: "2026-10-02",
         startHourMeter: 105.555,
+        meterCorrected: true, // the machine shows 90
       }),
     );
 

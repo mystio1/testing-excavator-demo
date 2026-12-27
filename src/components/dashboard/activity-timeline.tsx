@@ -19,7 +19,7 @@ const ICON_CLASS = {
 
 export function ActivityTimeline({ events }: { events: ActivityEvent[] }) {
   if (events.length === 0) {
-    return <p className="py-8 text-center text-sm text-muted-foreground">No activity yet.</p>;
+    return <p className="py-8 text-center text-sm text-muted-foreground">No activity in these dates.</p>;
   }
 
   return (

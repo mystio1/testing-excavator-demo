@@ -1,6 +1,7 @@
 "use client";
 
 import { MonthlyMode, type ActiveHire } from "./monthly-mode";
+import { MonthlyReadings, type MonthlyReadingsData } from "./monthly-readings";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import useSWR from "swr";
@@ -24,7 +25,7 @@ import { DeleteExcavatorButton } from "./delete-excavator-button";
 import Loading from "../../loading";
 
 type ExcavatorDetail = Plain<NonNullable<Awaited<ReturnType<typeof getExcavatorDetail>>>>;
-type DetailData = { hire: ActiveHire | null; detail: ExcavatorDetail; siteOptions: Plain<Awaited<ReturnType<typeof listSiteOptions>>> };
+type DetailData = { monthly: MonthlyReadingsData; hire: ActiveHire | null; detail: ExcavatorDetail; siteOptions: Plain<Awaited<ReturnType<typeof listSiteOptions>>> };
 
 export default function ExcavatorDetailPage() {
   const searchParams = useSearchParams();
@@ -81,11 +82,11 @@ export default function ExcavatorDetailPage() {
                   : `Basic service due in ${serviceStatus.dueInHours} hrs`}
               </p>
             </div>
-            <StatusBadge status={excavator.status} />
+            <StatusBadge status={excavator.status} monthlyMode={!!data.hire} />
           </CardContent>
         </Card>
 
-        {isIdleAlert && (
+        {isIdleAlert && !data.hire && (
           <div className="card-hover flex items-center gap-3 rounded-xl border border-idle-foreground/15 bg-idle/60 px-3.5 py-3 text-sm font-semibold text-idle-foreground">
             <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-idle-foreground/15">
               <AlertTriangle className="size-4 shrink-0" />
@@ -93,6 +94,8 @@ export default function ExcavatorDetailPage() {
             <span className="flex-1">This machine has been idle for {idleDays} days.</span>
           </div>
         )}
+
+        <MonthlyReadings id={id} data={data.monthly} />
 
         <AssignedOperatorCard excavatorId={excavator.id} currentOperator={excavator.currentOperator} />
 

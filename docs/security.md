@@ -107,7 +107,12 @@ choice for credential-stuffing defence.
 * **Reset tokens**: 32 random bytes, only the SHA-256 is stored, 1 hour expiry,
   single use. The emailed link uses `APP_URL`.
 * **Support console** (`/support`): unusable unless `SUPPORT_ACCESS_PASSWORD` is set
-  (its login endpoint answers 404; the page itself still renders a login form). Login (constant-time compare, rate limited) creates a `SupportSession`:
+  (its login endpoint answers 404; the page itself still renders a login form). **Lock:** the third
+  wrong password within 24 hours locks the whole console, for everyone, for exactly one hour
+  (`src/lib/support-lock.ts`); even the right password is refused until then, tries made while
+  locked do not extend it, sessions already open keep working, and one e-mail per lock goes to
+  `SUPPORT_EMAIL` with the time, IP address and browser. Trade-off, chosen by the owner: anyone who
+  finds `/support` can keep it locked. Login (constant-time compare) creates a `SupportSession`:
   random token, only its hash stored, 1-hour expiry, revocable
   (`POST /api/support/logout`). It no longer shares `AUTH_SECRET` with owner
   sessions. Impersonation, freeze, limits and clear-data each **require a written reason**

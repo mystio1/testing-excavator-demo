@@ -11,7 +11,10 @@ import { GET as exportBillRoute } from "@/app/api/bills/[id]/export/route";
 import { GET as exportRegisterRoute } from "@/app/api/bills/export/route";
 import { GET as newBillFormRoute } from "@/app/api/bills/new/route";
 import { createDirectBill, createSummaryBill, listUnbilledWorkSessions } from "@/lib/services/bills";
-import { cleanupTenant, createTenant, type TestTenant } from "../helpers/tenant";
+import { GET as taxesGET, POST as taxesPOST } from "@/app/api/settings/taxes/route";
+import { PATCH as taxPATCH } from "@/app/api/settings/taxes/[id]/route";
+import { updateTax } from "@/lib/services/taxes";
+import { cleanupTenant, createTenant, taxOf, type TestTenant } from "../helpers/tenant";
 import { actAs } from "./session-mock";
 import { body, ctx, req, type ErrorBody } from "./route-helpers";
 import { billInput, directInput, idempotencyKey, makeSessions, summaryInput } from "./helpers";
@@ -406,7 +409,7 @@ describe("unbilled work list is bounded", () => {
 
 describe("exports (binary responses)", () => {
   it("GET /api/bills/[id]/export returns an .xlsx workbook", async () => {
-    const created = await postSummary({ billType: "GST", gstPercentage: 18, billNumber: "GST/EXP 1" });
+    const created = await postSummary({ billType: "GST", taxId: taxOf(t, "gst-18"), billNumber: "GST/EXP 1" });
     const res = await exportBillRoute(req("GET", `/api/bills/${created.id}/export`), ctx({ id: created.id }));
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Type")).toBe("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
@@ -430,5 +433,22 @@ describe("exports (binary responses)", () => {
     const res = await exportBillRoute(req("GET", "/api/bills/nope/export"), ctx({ id: "nope" }));
     expect(res.status).toBe(404);
     expect((await body<ErrorBody>(res)).code).toBe("NOT_FOUND");
+  });
+});
+
+describe("GST tax list over HTTP", () => {
+  it("only a signed-in owner can read, add or change taxes (an operator has no business session)", async () => {
+    actAs(null);
+    const id = ctx({ id: taxOf(t, "gst-18") });
+    expect((await taxesGET(req("GET", "/api/settings/taxes"), ctx({}))).status).toBe(401);
+    expect((await taxesPOST(req("POST", "/api/settings/taxes", { body: { kind: "IGST", name: "X", rate: 1 } }), ctx({}))).status).toBe(401);
+    expect((await taxPATCH(req("PATCH", "/x", { body: { isActive: false } }), id)).status).toBe(401);
+    actAs(t);
+    expect((await taxesPOST(req("POST", "/api/settings/taxes", { body: { kind: "IGST", name: "IGST@7%", rate: 7 } }), ctx({}))).status).toBe(201);
+    expect((await taxesPOST(req("POST", "/api/settings/taxes", { body: { kind: "IGST", name: "Bad", rate: 101 } }), ctx({}))).status).toBe(422);
+    expect((await taxPATCH(req("PATCH", "/x", { body: { isActive: false, expectedVersion: 0 } }), id)).status).toBe(200);
+    // Two people changing the same tax: the second is told to reload.
+    expect((await taxPATCH(req("PATCH", "/x", { body: { isActive: true, expectedVersion: 0 } }), id)).status).toBe(409);
+    expect(await updateTax(t.businessId, t.actor, taxOf(t, "gst-18"), { isActive: true })).not.toHaveProperty("error");
   });
 });

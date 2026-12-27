@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { stateField } from "@/lib/indian-states";
 
 export const addCustomerSchema = z.object({
   name: z.string().trim().min(1, "Enter customer name").max(200, "Customer name is too long"),
@@ -6,6 +7,9 @@ export const addCustomerSchema = z.object({
   companyName: z.string().trim().max(200, "Company name is too long").optional(),
   address: z.string().trim().max(500, "Address is too long").optional(),
   gstNumber: z.string().trim().max(30, "GST number is too long").optional(),
+  // Left out by an app that does not know them: an edit keeps what is saved. "" / null clears.
+  state: stateField,
+  paymentTermsDays: z.number().int().min(0, "Enter 0 or more days").max(365, "At most 365 days").nullable().optional(),
 });
 
 export type AddCustomerInput = z.infer<typeof addCustomerSchema>;

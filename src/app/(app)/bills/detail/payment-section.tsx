@@ -2,13 +2,16 @@
 
 import { useState } from "react";
 import { useSWRConfig } from "swr";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { Pencil, Plus, ReceiptText, Trash2 } from "lucide-react";
 import { ApiError, apiFetch } from "@/lib/api-client";
 import { useApiForm } from "@/lib/use-api-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
-import { Field, FormAlert } from "@/components/bill/editor/form-parts";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { fromPaise, toPaise } from "@/components/bill/money-preview";
+import { CheckboxField, Field, FormAlert } from "@/components/bill/editor/form-parts";
 import { useIdempotencyKey } from "@/components/bill/use-idempotency-key";
 import { formatCurrency } from "@/lib/utils/currency";
 import { formatDate } from "@/lib/utils/dates";
@@ -23,6 +26,7 @@ type Payment = {
   date: Date;
   method: string | null;
   notes: string | null;
+  reference: string | null;
 };
 
 /** After a conflict (someone else changed the bill/payment, or paid it off)
@@ -33,12 +37,11 @@ const REFRESH_ON = new Set(["RESOURCE_MODIFIED", "PAYMENT_EXCEEDS_BALANCE", "NOT
  * (a native date field needs ~145px). */
 function PaymentFields({
   defaults,
-  max,
-  amountKey,
+  amount,
 }: {
-  defaults: { amount: number; date: string; method: string; notes: string };
-  max?: number;
-  amountKey?: number;
+  defaults: { amount?: number; date: string; method: string; reference: string; notes: string };
+  /** The amount, when the form around these fields keeps it. */
+  amount?: { value: string; onChange: (value: string) => void; max: number };
 }) {
   return (
     <div className="grid grid-cols-1 gap-x-3 gap-y-3 @min-[302px]:grid-cols-2">
@@ -46,14 +49,13 @@ function PaymentFields({
         {(id) => (
           <Input
             id={id}
-            key={amountKey}
             name="amount"
             type="number"
             min="0.01"
             step="0.01"
-            max={max}
+            max={amount?.max}
             inputMode="decimal"
-            defaultValue={defaults.amount}
+            {...(amount ? { value: amount.value, onChange: (e) => amount.onChange(e.target.value) } : { defaultValue: defaults.amount })}
             required
             className="h-11"
           />
@@ -67,30 +69,54 @@ function PaymentFields({
           <Input id={id} name="method" placeholder="Cash / UPI / Bank" defaultValue={defaults.method} className="h-11" />
         )}
       </Field>
-      <Field label="Notes (Optional)">
-        {(id) => <Input id={id} name="notes" defaultValue={defaults.notes} className="h-11" />}
+      <Field label="Reference No. (Optional)">
+        {(id) => <Input id={id} name="reference" placeholder="UPI / cheque no." maxLength={100} defaultValue={defaults.reference} className="h-11" />}
+      </Field>
+      <Field label="Note (Optional)" className="@min-[302px]:col-span-2">
+        {(id) => <Input id={id} name="notes" placeholder="e.g. Received in HDFC Bank A/c" defaultValue={defaults.notes} className="h-11" />}
       </Field>
     </div>
   );
 }
 
-export function PaymentSection({
+/** Records money received: the full pending amount, or whatever amount is typed. */
+export function MarkPaidButton({
   billId,
   pending,
-  payments,
+  className,
+  variant,
+  children,
 }: {
   billId: string;
   pending: number;
-  payments: Payment[];
+  className: string;
+  variant?: "outline";
+  children: React.ReactNode;
 }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger render={<Button type="button" variant={variant} className={className} />}>{children}</DialogTrigger>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Mark as Paid</DialogTitle>
+        </DialogHeader>
+        <MarkPaidForm key={pending} billId={billId} pending={pending} onDone={() => setOpen(false)} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function MarkPaidForm({ billId, pending, onDone }: { billId: string; pending: number; onDone: () => void }) {
   const { mutate } = useSWRConfig();
-  const [showForm, setShowForm] = useState(false);
-  const today = todayLocal();
+  const [amount, setAmount] = useState(String(pending));
+  const typed = toPaise(Number(amount) || 0);
+  const full = typed === toPaise(pending);
+  const left = fromPaise(toPaise(pending) - typed);
   const refresh = () =>
     mutate((k) => typeof k === "string" && (k.startsWith("/api/bills") || k.startsWith("/api/dashboard")));
-  // One key per "Save Payment" submission: tapping Save again after a timeout
-  // re-sends it and the server replays the first result instead of recording
-  // the money twice.
+  // One key per submission: tapping Save again after a timeout re-sends it and
+  // the server replays the first result instead of recording the money twice.
   const idem = useIdempotencyKey();
   const { error, pending: submitting, run } = useApiForm(async (body: Record<string, unknown>) => {
     try {
@@ -101,57 +127,59 @@ export function PaymentSection({
       if (err instanceof ApiError && err.code && REFRESH_ON.has(err.code)) await refresh();
       throw err;
     }
+    onDone();
     await refresh();
   });
 
-  async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
+  function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
-    const ok = await run({
-      amount: Number(fd.get("amount")),
+    void run({
+      amount: Number(amount),
       date: fd.get("date"),
       method: fd.get("method") || undefined,
+      reference: fd.get("reference") || undefined,
       notes: fd.get("notes") || undefined,
     });
-    if (ok) setShowForm(false);
   }
 
+  return (
+    <form onSubmit={onSubmit} className="@container flex flex-col gap-3">
+      <div className="rounded-lg border px-3">
+        <CheckboxField checked={full} onChange={(v) => setAmount(v ? String(pending) : "")}>
+          Full payment ({formatCurrency(pending)})
+        </CheckboxField>
+      </div>
+      <PaymentFields
+        defaults={{ date: todayLocal(), method: "", reference: "", notes: "" }}
+        amount={{ value: amount, onChange: setAmount, max: pending }}
+      />
+      {typed > 0 && left > 0 && <p className="text-sm text-muted-foreground">{formatCurrency(left)} will still be pending.</p>}
+      {error && <FormAlert>{error}</FormAlert>}
+      <Button type="submit" size="lg" className="h-12 text-base" disabled={submitting}>
+        {submitting ? "Saving..." : "Save Payment"}
+      </Button>
+    </form>
+  );
+}
+
+export function PaymentSection({ billId, pending, payments }: { billId: string; pending: number; payments: Payment[] }) {
   return (
     <Card>
       <CardContent className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-base font-semibold">Payments</h2>
-          {pending > 0.01 && !showForm && (
-            <Button type="button" className="h-11 px-3" onClick={() => setShowForm(true)}>
+          {pending > 0.01 && (
+            <MarkPaidButton billId={billId} pending={pending} variant="outline" className="h-11 px-3">
               <Plus aria-hidden className="size-4" />
-              Give Money
-            </Button>
+              Add Payment
+            </MarkPaidButton>
           )}
         </div>
-
         {payments.length === 0 && <p className="text-sm text-muted-foreground">No payments recorded yet.</p>}
         {payments.map((p) => (
           <PaymentRow key={p.id} billId={billId} payment={p} />
         ))}
-
-        {showForm && (
-          <form onSubmit={onSubmit} className="@container flex flex-col gap-3 rounded-lg border border-dashed p-3">
-            <PaymentFields
-              defaults={{ amount: pending, date: today, method: "", notes: "" }}
-              max={pending}
-              amountKey={pending}
-            />
-            {error && <FormAlert>{error}</FormAlert>}
-            <div className="flex gap-2">
-              <Button type="submit" className="h-11 px-4" disabled={submitting}>
-                {submitting ? "Saving..." : "Save Payment"}
-              </Button>
-              <Button type="button" variant="ghost" className="h-11 px-4" onClick={() => setShowForm(false)}>
-                Cancel
-              </Button>
-            </div>
-          </form>
-        )}
       </CardContent>
     </Card>
   );
@@ -188,6 +216,7 @@ function PaymentRow({ billId, payment: p }: { billId: string; payment: Payment }
       amount: Number(fd.get("amount")),
       date: fd.get("date"),
       method: fd.get("method") || undefined,
+      reference: fd.get("reference") ?? "",
       notes: fd.get("notes") || undefined,
     });
     if (ok) setEditing(false);
@@ -216,6 +245,7 @@ function PaymentRow({ billId, payment: p }: { billId: string; payment: Payment }
             amount: p.amount,
             date: new Date(p.date).toISOString().slice(0, 10),
             method: p.method ?? "",
+            reference: p.reference ?? "",
             notes: p.notes ?? "",
           }}
         />
@@ -238,9 +268,19 @@ function PaymentRow({ billId, payment: p }: { billId: string; payment: Payment }
         <div className="min-w-0 flex-1 basis-36 break-words">
           <p className="font-medium">{formatDate(p.date)}</p>
           {p.method && <p className="text-muted-foreground">{p.method}</p>}
+          {p.reference && <p className="text-muted-foreground">Ref: {p.reference}</p>}
           {p.notes && <p className="text-muted-foreground">{p.notes}</p>}
         </div>
         <div className="ml-auto flex items-center gap-1">
+          <Button
+            variant="ghost"
+            className="size-11 md:size-8"
+            nativeButton={false}
+            aria-label={`Receipt for payment of ${formatCurrency(p.amount)} on ${formatDate(p.date)}`}
+            render={<Link href={`/bills/receipt?id=${billId}&payment=${p.id}`} />}
+          >
+            <ReceiptText aria-hidden className="size-4" />
+          </Button>
           <p className="mr-1 font-semibold text-emerald-700 dark:text-working">{formatCurrency(p.amount)}</p>
           <Button
             type="button"

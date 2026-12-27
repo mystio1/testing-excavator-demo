@@ -180,6 +180,7 @@ export async function removeYard(businessId: string) {
       "OperatorWorkRequest",
       "TransactionCategory",
       "AuditLog",
+      "ServiceRecord",
     ]) {
       await c.query(`DELETE FROM "${table}" WHERE "businessId" = $1`, [businessId]);
     }

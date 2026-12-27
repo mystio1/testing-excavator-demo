@@ -11,7 +11,6 @@ import {
   ownerLoginRules,
   registerRules,
   resetPasswordRules,
-  supportLoginRules,
   throttleMessage,
 } from "@/lib/auth-throttle";
 import { db } from "@/lib/db";
@@ -22,7 +21,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 // Every key is namespaced with a per-run prefix so the test never touches real counters
-// (and the support/global buckets are never consumed — see the rule-set test below).
+// (the support console's own lock is tested in support-lock.test.ts).
 const NS = `tst-${randomUUID().slice(0, 8)}`;
 const key = (name: string) => `${NS}:${name}`;
 const prefixed = (rules: RateRule[]): RateRule[] => rules.map((r) => ({ ...r, key: `${NS}:${r.key}` }));
@@ -173,12 +172,6 @@ describe("rule sets (the numbers the audit asked for)", () => {
     expect(changePasswordRules("user1").length).toBeGreaterThanOrEqual(2);
   });
 
-  it("support login: 3/15min per IP + 30 failed/day platform-wide, IP rule evaluated first", () => {
-    const rules = supportLoginRules("203.0.113.9");
-    expect(rules[0]).toMatchObject({ limit: 3, windowMs: 15 * MINUTE });
-    expect(rules[1]).toMatchObject({ key: "support-login:global", limit: 30, windowMs: DAY });
-  });
-
   it("an unknown client IP gets a scaled-up bucket so it cannot lock everyone out; real IPs are not scaled", () => {
     const unknown = find(ownerLoginRules("unknown", "a@b.co"), ":ip:");
     const known = find(ownerLoginRules("203.0.113.9", "a@b.co"), ":ip:");
@@ -186,30 +179,14 @@ describe("rule sets (the numbers the audit asked for)", () => {
     expect(known.limit).toBe(20);
   });
 
-  it("the support rule set actually enforces 3 per IP (namespaced keys: real support counters untouched)", async () => {
-    const rules = prefixed(supportLoginRules(`ip-${randomUUID().slice(0, 6)}`));
-    // Rebuild without the 10/day global rule being the binding one: ip rule is hit first at 4.
+  it("every rule is charged, even after one is exhausted (per-account limits rely on that)", async () => {
+    const rules: RateRule[] = [
+      { key: key("tight"), limit: 3, windowMs: HOUR },
+      { key: key("broad"), limit: 100, windowMs: DAY },
+    ];
     const outcomes: boolean[] = [];
-    for (let i = 0; i < 4; i++) outcomes.push((await checkRateLimits(rules)).allowed);
-    expect(outcomes).toEqual([true, true, true, false]);
-  });
-
-  it("an IP that is already blocked does NOT drain the platform-wide support bucket (stopAtFirstBlock)", async () => {
-    const ip = `ip-${randomUUID().slice(0, 6)}`;
-    // The global bucket key is the same for every IP, so give THIS test its own copy.
-    const rules = prefixed(supportLoginRules(ip)).map((r, i) => (i === 1 ? { ...r, key: `${r.key}:${randomUUID().slice(0, 6)}` } : r));
-    const globalKey = rules[1].key;
-    // 10 attempts from ONE IP: 3 pass its rule, 7 are refused by it.
-    for (let i = 0; i < 10; i++) await checkRateLimits(rules, { stopAtFirstBlock: true });
-    const rows = await db.rateLimitBucket.findMany({ where: { key: globalKey } });
-    const charged = rows.reduce((n, r) => n + r.count, 0);
-    expect(charged).toBe(3); // only the attempts the IP rule let through reached the global bucket
-  });
-
-  it("without stopAtFirstBlock every rule is charged (per-account limits rely on that)", async () => {
-    const ip = `ip-${randomUUID().slice(0, 6)}`;
-    const rules = prefixed(supportLoginRules(ip)).map((r, i) => (i === 1 ? { ...r, key: `${r.key}:${randomUUID().slice(0, 6)}` } : r));
-    for (let i = 0; i < 6; i++) await checkRateLimits(rules);
+    for (let i = 0; i < 6; i++) outcomes.push((await checkRateLimits(rules)).allowed);
+    expect(outcomes).toEqual([true, true, true, false, false, false]);
     const rows = await db.rateLimitBucket.findMany({ where: { key: rules[1].key } });
     expect(rows.reduce((n, r) => n + r.count, 0)).toBe(6);
   });

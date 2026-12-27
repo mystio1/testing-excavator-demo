@@ -8,6 +8,7 @@ import { useApiForm } from "@/lib/use-api-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { CustomerBillingFields, readCustomerBilling } from "@/components/billing-fields";
 import { Card, CardContent } from "@/components/ui/card";
 import { ArchiveButton } from "@/components/archive-button";
 
@@ -20,6 +21,8 @@ type Customer = {
   companyName: string | null;
   address: string | null;
   gstNumber: string | null;
+  state?: string | null;
+  paymentTermsDays?: number | null;
 };
 
 export function EditCustomerForm({ customer, onReload }: { customer: Customer; onReload: () => void }) {
@@ -55,6 +58,7 @@ export function EditCustomerForm({ customer, onReload }: { customer: Customer; o
       companyName: fd.get("companyName"),
       address: fd.get("address"),
       gstNumber: fd.get("gstNumber"),
+      ...readCustomerBilling(fd),
     });
     if (ok) router.push(`/customers/detail?id=${customer.id}`);
   }
@@ -99,7 +103,8 @@ export function EditCustomerForm({ customer, onReload }: { customer: Customer; o
               </Label>
               <Input id="gstNumber" name="gstNumber" defaultValue={customer.gstNumber ?? ""} className="h-12 text-base" />
             </div>
-            {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
+            <CustomerBillingFields customer={customer} />
+          {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
             {conflict && (
               <Button type="button" variant="secondary" size="lg" className="h-11" onClick={onReload}>
                 Reload latest details

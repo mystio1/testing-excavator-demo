@@ -234,11 +234,11 @@ export function EditSessionButton({ session, invalidateKey }: { session: Editabl
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="startHourMeter">Start Reading</Label>
-              <Input id="startHourMeter" name="startHourMeter" type="number" step="0.1" min="0" defaultValue={session.startHourMeter} required className="h-11" />
+              <Input id="startHourMeter" name="startHourMeter" type="number" step="0.01" min="0" defaultValue={session.startHourMeter} required className="h-11" />
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="endHourMeter">End Reading</Label>
-              <Input id="endHourMeter" name="endHourMeter" type="number" step="0.1" min="0" defaultValue={session.endHourMeter ?? ""} className="h-11" />
+              <Input id="endHourMeter" name="endHourMeter" type="number" step="0.01" min="0" defaultValue={session.endHourMeter ?? ""} className="h-11" />
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="totalHours">Total Hours</Label>

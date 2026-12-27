@@ -47,6 +47,6 @@ it("renders dated tool lines and the net amount after diesel", () => {
       businessGstin: null, businessTagline: null, logoLeftUrl: null, logoRightUrl: null,
       signatureUrl: null, accentColor: "", bankAccount: null },
   }}));
-  for (const value of ["Site A", "PC 200", "08 Oct 2026", "12 Oct 2026", "Bucket", "Breaker",
+  for (const value of ["Site A", "PC 200", "08-10-2026", "12-10-2026", "Bucket", "Breaker",
     "1,950", "2,200", "56,445", "15,054"]) expect(html).toContain(value);
 });

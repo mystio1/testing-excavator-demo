@@ -298,6 +298,8 @@ test.describe("the controls the assistant clicks", () => {
     for (const workflow of allWorkflows()) {
       if (workflow.status !== "ready") continue;
       for (const step of workflow.steps) {
+        // After a click the picks are inside the form it opened (the tool), not on the list page.
+        if (step.action === "click") break;
         if (step.action === "pickFromList") picks.set(step.control, workflow.route);
       }
     }

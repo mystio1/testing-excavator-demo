@@ -12,15 +12,23 @@ export function CollectionSummary({ collected, pending }: { collected: number; p
           { name: "Collected", value: collected },
           { name: "Pending", value: pending },
         ]
-      : [{ name: "No revenue yet", value: 1 }];
+      : [{ name: "Nothing billed yet", value: 1 }];
   const colors = total > 0 ? ["var(--working)", "var(--destructive)"] : ["var(--muted)"];
 
   return (
-    <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-      <div className="relative mx-auto h-[160px] w-[160px] shrink-0">
+    <div className="flex flex-col gap-5">
+      <div className="relative mx-auto size-[200px] shrink-0">
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
-            <Pie data={data} dataKey="value" innerRadius={54} outerRadius={78} paddingAngle={total > 0 ? 2 : 0} stroke="none">
+            <Pie
+              data={data}
+              dataKey="value"
+              innerRadius={68}
+              outerRadius={100}
+              startAngle={90}
+              endAngle={-270}
+              stroke="none"
+            >
               {data.map((entry, i) => (
                 <Cell key={entry.name} fill={colors[i]} />
               ))}
@@ -28,12 +36,12 @@ export function CollectionSummary({ collected, pending }: { collected: number; p
           </PieChart>
         </ResponsiveContainer>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-          <p className="text-2xl font-extrabold">{collectedPct}%</p>
+          <p className="text-3xl font-extrabold tabular-nums">{collectedPct}%</p>
           <p className="text-xs text-muted-foreground">Collected</p>
         </div>
       </div>
 
-      <div className="flex flex-1 flex-col gap-2">
+      <div className="flex flex-col gap-2.5">
         <div className="flex items-center justify-between text-sm">
           <span className="flex items-center gap-2 text-muted-foreground">
             <span className="size-2.5 rounded-full bg-working" />
@@ -48,9 +56,9 @@ export function CollectionSummary({ collected, pending }: { collected: number; p
           </span>
           <span className="font-bold tabular-nums">{formatCurrency(pending)}</span>
         </div>
-        <div className="mt-1 flex items-center justify-between border-t pt-2 text-sm">
-          <span className="text-muted-foreground">Total Revenue</span>
-          <span className="font-bold tabular-nums">{formatCurrency(total)}</span>
+        <div className="mt-1 flex items-center justify-between border-t pt-3 text-sm">
+          <span className="font-semibold text-muted-foreground">Total Billed</span>
+          <span className="font-bold tabular-nums text-primary-text">{formatCurrency(total)}</span>
         </div>
       </div>
     </div>

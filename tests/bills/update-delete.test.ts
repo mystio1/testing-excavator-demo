@@ -11,7 +11,7 @@ import {
   updateBill,
 } from "@/lib/services/bills";
 import { updateBillSchema } from "@/lib/validation/bill";
-import { cleanupTenant, createTenant, type TestTenant } from "../helpers/tenant";
+import { cleanupTenant, createTenant, taxOf, type TestTenant } from "../helpers/tenant";
 import { billInput, directInput, failed, makeSessions, ok, summaryInput, uniq } from "./helpers";
 
 /**
@@ -36,9 +36,9 @@ type RawUpdate = Partial<z.input<typeof updateBillSchema>>;
 type LineSpec = { id?: string; hours: number; rate: number; site?: string };
 const line = ({ id, hours, rate, site }: LineSpec, t0: TestTenant) => ({
   ...(id ? { id } : {}),
-  attachment: "Bucket",
   excavatorId: t0.excavatorId,
   siteName: site ?? "Edited Site",
+  attachment: "Bucket",
   fromDate: "2026-10-01",
   toDate: "2026-10-01",
   hours,
@@ -132,7 +132,7 @@ describe("updateBill", () => {
         t.actor,
         bill.id,
         // 18.8 h x 1800.50 = 33849.40 -> 18%: cgst 3046.45, sgst 3046.44, total 39942.29
-        updateInput(bill.billNumber, [{ id: items[0].id, hours: 18.8, rate: 1800.5 }], { billType: "GST", gstPercentage: 18 }),
+        updateInput(bill.billNumber, [{ id: items[0].id, hours: 18.8, rate: 1800.5 }], { billType: "GST", taxId: taxOf(t, "gst-18") }),
       ),
     );
     const row = await fresh(bill.id);
@@ -260,7 +260,7 @@ describe("updateBill", () => {
           billDate: "2026-10-05",
           billNumber: bill.billNumber,
           billType: "GST",
-          gstPercentage: 18,
+          taxId: taxOf(t, "gst-18"),
           excavatorId: t.excavatorId,
           fromDate: "2026-10-01",
           toDate: "2026-10-02",

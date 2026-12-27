@@ -4,9 +4,9 @@ import { db } from "@/lib/db";
 import { fail } from "@/lib/api-error";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { round2, sum } from "@/lib/money";
-import { withTx, type Tx } from "@/lib/tx";
+import { isStale, resourceModified, withTx, type Tx } from "@/lib/tx";
 import { lockOwnedExcavator, roundHours } from "@/lib/services/workSessions";
-import { NOT_ACTIONED, type AddComponentInput, type CreateServiceRecordInput } from "@/lib/validation/serviceRecord";
+import { NOT_ACTIONED, type AddComponentInput, type CreateServiceRecordInput, type UpdateServiceRecordInput } from "@/lib/validation/serviceRecord";
 
 // Inspect/Service-trigger hours sourced from the general 20-ton excavator
 // maintenance interval guide (OEM-independent planning reference). Where the
@@ -205,7 +205,7 @@ export async function getReplacementHistory(businessId: string, excavatorId: str
     take: HISTORY_CAP,
     include: {
       serviceItem: { select: { name: true, category: true } },
-      serviceRecord: { select: { serviceDate: true, hourMeterAtService: true } },
+      serviceRecord: { select: { id: true, version: true, serviceType: true, serviceDate: true, hourMeterAtService: true } },
     },
   });
 }
@@ -217,6 +217,12 @@ export async function listServiceHistory(businessId: string, excavatorId: string
     take: HISTORY_CAP,
     include: { items: { include: { serviceItem: true } } },
   });
+}
+
+/** The first hour any of the parts worked on is due again; null when none has an interval. */
+function earliestDue(meter: number, items: { serviceItemId: string; action: string }[], intervalById: Map<string, number | null>) {
+  const intervals = items.filter((i) => !NOT_ACTIONED.has(i.action)).flatMap((i) => intervalById.get(i.serviceItemId) ?? []);
+  return intervals.length ? roundHours(meter + Math.min(...intervals)) : null;
 }
 
 // Component schedules remain independent of the main interval.
@@ -240,14 +246,7 @@ export async function createServiceRecord(
 
     const hourMeterAtService = roundHours(input.hourMeterAtService);
 
-    let nextServiceDueHour: number | null = null;
-    for (const item of input.items) {
-      if (NOT_ACTIONED.has(item.action)) continue;
-      const interval = intervalById.get(item.serviceItemId);
-      if (interval == null) continue;
-      const due = roundHours(hourMeterAtService + interval);
-      if (nextServiceDueHour == null || due < nextServiceDueHour) nextServiceDueHour = due;
-    }
+    const nextServiceDueHour = earliestDue(hourMeterAtService, input.items, intervalById);
 
     // Money: every line is rounded to the paisa first and the record's cost is
     // the EXACT sum of those stored lines (Decimal arithmetic — 0.1 + 0.2 is
@@ -300,6 +299,84 @@ export async function createServiceRecord(
     });
 
     return { record } as const;
+  });
+}
+
+/** Corrects a saved service. Like adding one, a reading above the machine's meter moves the meter
+ * up; a lower one never moves it back, because work recorded since then may rest on it. */
+export async function updateServiceRecord(
+  businessId: string,
+  actor: AuditActor,
+  excavatorId: string,
+  recordId: string,
+  input: UpdateServiceRecordInput,
+) {
+  return withTx(undefined, async (tx) => {
+    // The machine's lock also serializes edits of its service records.
+    if (!(await lockOwnedExcavator(tx, businessId, excavatorId))) return fail("NOT_FOUND", "Machine not found");
+    const before = await tx.serviceRecord.findFirst({ where: { id: recordId, businessId, excavatorId }, include: { items: true } });
+    if (!before) return fail("NOT_FOUND", "Service record not found");
+    if (isStale(before.version, input.expectedVersion)) return resourceModified("service record");
+
+    const basic = before.serviceType === "BASIC_INTERVAL";
+    const meter = roundHours(input.hourMeterAtService);
+    const changes = new Map(input.items.map((i) => [i.id, i]));
+    if ([...changes.keys()].some((id) => !before.items.some((i) => i.id === id))) return fail("NOT_FOUND", "Part not found in this service");
+    if (basic && input.items.some((i) => i.serviceItemId !== undefined || i.action !== undefined || i.cost !== undefined)) {
+      return fail("VALIDATION_FAILED", "The parts of a basic service are fixed. Change its total cost instead.");
+    }
+    if (!basic && input.cost !== undefined) return fail("VALIDATION_FAILED", "Change the cost of each part. The total is worked out from them.");
+    if (basic && meter !== before.hourMeterAtService) {
+      const duplicate = await tx.serviceRecord.findFirst({
+        where: { businessId, excavatorId, serviceType: "BASIC_INTERVAL", hourMeterAtService: meter, id: { not: recordId } },
+      });
+      if (duplicate) return fail("CONFLICT", "Another basic service is already saved at this reading.");
+    }
+
+    const items = before.items.map((item) => {
+      const change = changes.get(item.id);
+      const action = change?.action ?? item.action;
+      return {
+        id: item.id,
+        serviceItemId: change?.serviceItemId ?? item.serviceItemId,
+        action,
+        done: !NOT_ACTIONED.has(action),
+        cost: change?.cost === undefined ? item.cost : round2(change.cost),
+        brand: change?.brand === undefined ? item.brand : change.brand || null,
+        notes: change?.notes === undefined ? item.notes : change.notes || null,
+      };
+    });
+    const itemIds = [...new Set(items.map((i) => i.serviceItemId))];
+    const catalog = await tx.serviceItem.findMany({ where: { id: { in: itemIds }, businessId } });
+    if (catalog.length !== itemIds.length) return fail("NOT_FOUND", "One or more components were not found");
+
+    for (const { id, ...data } of items) if (changes.has(id)) await tx.serviceRecordItem.update({ where: { id }, data });
+    const after = await tx.serviceRecord.update({
+      where: { id: recordId },
+      data: {
+        serviceDate: new Date(input.serviceDate),
+        hourMeterAtService: meter,
+        notes: input.notes === undefined ? undefined : input.notes || null,
+        cost: basic ? (input.cost === undefined ? undefined : round2(input.cost)) : sum(items.map((i) => i.cost)),
+        // A basic service keeps the interval it was made with.
+        nextServiceDueHour: basic
+          ? before.nextServiceDueHour && roundHours(before.nextServiceDueHour - before.hourMeterAtService + meter)
+          : earliestDue(meter, items, new Map(catalog.map((c) => [c.id, c.defaultIntervalHours]))),
+        version: { increment: 1 },
+      },
+      include: { items: true },
+    });
+
+    const machine = await tx.excavator.findUniqueOrThrow({ where: { id: excavatorId } });
+    const excavatorMeter = meter > machine.currentHourMeter ? { from: machine.currentHourMeter, to: meter } : null;
+    if (excavatorMeter) {
+      await tx.excavator.update({ where: { id: excavatorId, businessId }, data: { currentHourMeter: meter, version: { increment: 1 } } });
+    }
+    await recordAudit(tx, {
+      businessId, actor, action: "serviceRecord.update", entityType: "ServiceRecord", entityId: recordId,
+      before, after, details: { excavatorId, excavatorMeter },
+    });
+    return { id: recordId, version: after.version } as const;
   });
 }
 

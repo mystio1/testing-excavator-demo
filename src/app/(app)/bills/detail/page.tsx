@@ -14,6 +14,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { FormAlert } from "@/components/bill/editor/form-parts";
 import { BillPreview } from "@/components/bill/bill-preview";
 import { BillTemplatePicker } from "@/components/bill/bill-template-picker";
+import { ORIGINAL_LOOK } from "@/lib/bill-themes";
 import { fromPaise, toPaise } from "@/components/bill/money-preview";
 import { formatCurrency } from "@/lib/utils/currency";
 import { formatDate } from "@/lib/utils/dates";
@@ -21,6 +22,8 @@ import { PrintButton } from "./print-button";
 import { DownloadExcelButton } from "./download-excel-button";
 import { BILL_PDF_AREA_ID, ShareBillButton } from "./share-bill-button";
 import { PaymentSection } from "./payment-section";
+import { BillStatus } from "./bill-status";
+import { ChangeThemeButton } from "./change-theme-dialog";
 import Loading from "../../loading";
 
 type BillDetail = Plain<NonNullable<Awaited<ReturnType<typeof getBillDetail>>>>;
@@ -56,6 +59,8 @@ export default function BillDetailPage() {
   if (!data) return <Loading />;
   const { bill, previewData } = data;
   // Whole paise, so the prefilled payment amount is always a valid 2-dp value.
+  const original = !bill.branding || previewData.branding?.themeId === ORIGINAL_LOOK;
+  const cancelled = bill.lifecycle === "CANCELLED";
   const pending = fromPaise(toPaise(bill.totalAmount) - toPaise(bill.paidAmount));
 
   return (
@@ -65,16 +70,21 @@ export default function BillDetailPage() {
         backHref="/bills"
         action={
           <div className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              size="lg"
-              className="h-11"
-              nativeButton={false}
-              render={<Link href={`/bills/edit?id=${bill.id}`} />}
-            >
-              <Pencil className="size-4" />
-              Edit
-            </Button>
+            {!cancelled && (
+              <>
+                <Button
+                  variant="outline"
+                  size="lg"
+                  className="h-11"
+                  nativeButton={false}
+                  render={<Link href={`/bills/edit?id=${bill.id}`} />}
+                >
+                  <Pencil className="size-4" />
+                  Edit
+                </Button>
+                <ChangeThemeButton billId={bill.id} version={bill.version} bill={previewData} />
+              </>
+            )}
             <Button
               variant="outline"
               size="icon-lg"
@@ -98,6 +108,11 @@ export default function BillDetailPage() {
       />
       <div className="flex flex-col gap-4 px-4 pb-6 md:px-8">
         {deleteError && <FormAlert className="print-hidden">{deleteError}</FormAlert>}
+        <BillStatus
+          bill={bill}
+          pending={pending}
+          customer={{ name: previewData.customerName, mobile: previewData.customerMobile ?? null }}
+        />
         {/* Three boxes side by side when there is room for a lakh-sized amount in
             each, otherwise one labelled row per figure. */}
         <div className="print-hidden @container">
@@ -117,17 +132,20 @@ export default function BillDetailPage() {
           </dl>
         </div>
 
+        {/* Per-day or per-machine lines; the Machine Bill look is one of the themes. */}
         <BillTemplatePicker />
 
-        <Card className="overflow-hidden p-0">
+        <Card className="overflow-hidden p-0 print:rounded-none print:shadow-none! print:border-0!">
           <CardContent className="p-0" id={BILL_PDF_AREA_ID}>
-            <BillPreview bill={previewData} />
+            <BillPreview bill={previewData} editLinks={!original} />
           </CardContent>
         </Card>
 
-        <div className="print-hidden">
-          <PaymentSection billId={bill.id} pending={pending} payments={bill.payments} />
-        </div>
+        {bill.lifecycle === "ISSUED" && (
+          <div className="print-hidden">
+            <PaymentSection billId={bill.id} pending={pending} payments={bill.payments} />
+          </div>
+        )}
 
         <p className="print-hidden text-center text-xs text-muted-foreground">
           Bill generated {formatDate(bill.createdAt)}

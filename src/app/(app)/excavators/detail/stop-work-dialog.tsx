@@ -119,7 +119,7 @@ export function StopWorkDialog({
               id="endHourMeter" data-agent-id="stop-endHourMeter"
               name="endHourMeter"
               type="number"
-              step="0.1"
+              step="0.01"
               min="0"
               value={endReading}
               onChange={(e) => setEndReading(e.target.value)}

@@ -31,10 +31,10 @@ import { MissingRateAlert, type MissingRateSites } from "@/components/missing-ra
 import { AlertBanner } from "@/components/dashboard/alert-banner";
 import { MonthlyBarChart } from "@/components/dashboard/monthly-bar-chart";
 import { HoursDetailButton } from "@/components/dashboard/hours-detail-button";
-import { TotalDetailButton } from "@/components/dashboard/total-detail-button";
+import { CollectionDetailButton, PendingDetailButton, RevenueDetailButton, TotalDetailButton } from "@/components/dashboard/total-detail-button";
 import { ProfitOverview } from "@/components/dashboard/profit-overview";
 import { ProfitDetailButton } from "@/components/dashboard/profit-detail-button";
-import { PaymentCollectionStatus } from "@/components/dashboard/payment-collection-status";
+import { CollectionSummary } from "@/components/dashboard/collection-summary";
 import { TopCustomers } from "@/components/dashboard/top-customers";
 import { RecentActivityCard } from "@/components/dashboard/recent-activity-card";
 import { SectionTitle } from "@/components/dashboard/section-title";
@@ -42,6 +42,7 @@ import { usePageTitle } from "@/components/page-title";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { DateRangeFilter, formatDayRange, thisMonth, type DayRange } from "@/components/dashboard/date-range-filter";
 import { todayLocal } from "@/lib/utils/dates";
+import { dashboardQuerySchema } from "@/lib/validation/dashboard";
 import Loading from "../loading";
 
 type Summary = Plain<Awaited<ReturnType<typeof getDashboardSummary>>>;
@@ -77,11 +78,12 @@ export default function DashboardPage() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const today = todayLocal();
-  const fromParam = searchParams.get("from");
-  const toParam = searchParams.get("to");
-  const range: DayRange = fromParam && toParam ? { from: fromParam, to: toParam } : thisMonth(today);
+  // Dates the server would refuse (a mistyped or cut link) also mean this month.
+  const asked = dashboardQuerySchema.safeParse({ from: searchParams.get("from") ?? undefined, to: searchParams.get("to") ?? undefined }).data;
+  const range: DayRange = asked?.from && asked.to ? { from: asked.from, to: asked.to } : thisMonth(today);
   const isThisMonth = range.from === thisMonth(today).from && range.to === thisMonth(today).to;
   const periodLabel = isThisMonth ? "this month" : formatDayRange(range, today);
+  const chartLabel = isThisMonth ? "This Month" : periodLabel;
   const setRange = (r: DayRange) => {
     const q = new URLSearchParams(searchParams.toString());
     q.set("from", r.from);
@@ -91,7 +93,7 @@ export default function DashboardPage() {
 
   // keepPreviousData: changing the dates swaps the figures in place instead of
   // blanking the whole screen to a spinner.
-  const { data } = useSWR<DashboardData>(`/api/dashboard?from=${range.from}&to=${range.to}`, swrFetcher, {
+  const { data, error } = useSWR<DashboardData>(`/api/dashboard?from=${range.from}&to=${range.to}`, swrFetcher, {
     keepPreviousData: true,
     refreshInterval: 60_000,
     revalidateOnFocus: true,
@@ -122,7 +124,11 @@ export default function DashboardPage() {
       </div>
         <div className="flex flex-col gap-1 sm:items-end">
           <DateRangeFilter value={range} today={today} onChange={setRange} />
-          {stale ? (
+          {stale && error ? (
+            <p role="alert" className="text-xs font-semibold text-destructive">
+              Could not load these dates. Check your internet and try again.
+            </p>
+          ) : stale ? (
             <p role="status" className="flex items-center gap-1.5 text-xs font-semibold text-primary-text">
               <span className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />
               Updating figures…
@@ -147,6 +153,17 @@ export default function DashboardPage() {
           value={formatCurrencyCompact(cards.revenueThisMonth)}
           exactValue={formatCurrency(cards.revenueThisMonth)}
           trendPct={cards.revenueTrendPct}
+          action={
+            cards.totalAmountDetail && (
+              <RevenueDetailButton
+                name={isThisMonth ? "Monthly Revenue" : "Revenue"}
+                detail={cards.totalAmountDetail}
+                revenue={cards.revenueThisMonth}
+                total={cards.totalAmountInRange}
+                periodLabel={periodLabel}
+              />
+            )
+          }
           accent="success"
         />
         <SummaryCard
@@ -176,15 +193,24 @@ export default function DashboardPage() {
           }
           accent="premium"
         />
-        <Link href="/site-analysis" className="block">
-          <SummaryCard
-            icon={Hourglass}
-            label="Pending Amount"
-            value={formatCurrencyCompact(cards.pendingAmountInRange ?? cards.pendingAmount)}
-            exactValue={formatCurrency(cards.pendingAmountInRange ?? cards.pendingAmount)}
-            accent="danger"
-          />
-        </Link>
+        {/* Not a link itself: a button cannot sit inside one. Its Detail links to Site Analysis. */}
+        <SummaryCard
+          icon={Hourglass}
+          label="Pending Amount"
+          value={formatCurrencyCompact(cards.pendingAmountInRange ?? cards.pendingAmount)}
+          exactValue={formatCurrency(cards.pendingAmountInRange ?? cards.pendingAmount)}
+          action={
+            cards.totalAmountDetail && (
+              <PendingDetailButton
+                detail={cards.totalAmountDetail}
+                pending={cards.pendingAmountInRange}
+                customers={[...paymentCollection.partialCustomers, ...paymentCollection.overdueCustomers]}
+                periodLabel={periodLabel}
+              />
+            )
+          }
+          accent="danger"
+        />
         <SummaryCard
           icon={Clock}
           label={isThisMonth ? "Hours This Month" : "Hours Worked"}
@@ -209,23 +235,36 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
         <Card className="animate-fade-in-up">
-          <CardHeader>
-            <SectionTitle icon={Wallet} tone="info">
-              Payment Collection Status
-            </SectionTitle>
+          <CardHeader className="flex flex-row items-start justify-between gap-2">
+            <div>
+              <SectionTitle icon={Wallet} tone="info">
+                Collection Summary
+              </SectionTitle>
+              <p className="mt-1 text-xs text-muted-foreground">Bills dated {periodLabel}</p>
+            </div>
+            <CollectionDetailButton
+              customers={[
+                ...paymentCollection.paidCustomers,
+                ...paymentCollection.partialCustomers,
+                ...paymentCollection.overdueCustomers,
+              ]}
+              received={paymentCollection.totalReceived}
+              remaining={paymentCollection.totalPending}
+              periodLabel={periodLabel}
+            />
           </CardHeader>
           <CardContent>
-            <PaymentCollectionStatus {...paymentCollection} />
+            <CollectionSummary collected={paymentCollection.totalReceived} pending={paymentCollection.totalPending} />
           </CardContent>
         </Card>
       </div>
 
       {/* Trend charts */}
-      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+      <div className={`grid grid-cols-1 gap-3.5 md:grid-cols-2 ${dim}`} aria-busy={stale}>
         <Card className="animate-fade-in-up">
           <CardHeader>
             <SectionTitle icon={IndianRupee} tone="success">
-              Revenue — Last 6 Months
+              Revenue — {chartLabel}
             </SectionTitle>
           </CardHeader>
           <CardContent>
@@ -235,7 +274,7 @@ export default function DashboardPage() {
         <Card className="animate-fade-in-up">
           <CardHeader>
             <SectionTitle icon={Clock} tone="info">
-              Working Hours — Last 6 Months
+              Working Hours — {chartLabel}
             </SectionTitle>
           </CardHeader>
           <CardContent>
@@ -245,7 +284,9 @@ export default function DashboardPage() {
       </div>
 
       <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
-        <RecentActivityCard events={activity} />
+        <div className={`grid ${dim}`} aria-busy={stale}>
+          <RecentActivityCard events={activity} />
+        </div>
         <Card className={`animate-fade-in-up ${dim}`} aria-busy={stale}>
           <CardHeader>
             <SectionTitle icon={Trophy} tone="success">
@@ -256,7 +297,7 @@ export default function DashboardPage() {
             {topCustomers.length > 0 ? (
               <TopCustomers customers={topCustomers} />
             ) : (
-              <p className="py-4 text-center text-sm text-muted-foreground">No billed customers yet.</p>
+              <p className="py-4 text-center text-sm text-muted-foreground">No bills in these dates.</p>
             )}
           </CardContent>
         </Card>

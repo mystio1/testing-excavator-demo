@@ -55,6 +55,30 @@ export const createServiceRecordSchema = z.object({
 
 export type CreateServiceRecordInput = z.infer<typeof createServiceRecordSchema>;
 
+/** An edit of a saved service. Only the parts sent are changed. A basic interval service has one
+ * total and a fixed checklist, so for it only `cost`, and each part's brand and notes, can change. */
+export const updateServiceRecordSchema = z.object({
+  serviceDate: dateString("Select a service date"),
+  hourMeterAtService: z.coerce.number().min(0, "Must be 0 or more").max(10_000_000),
+  notes: z.string().trim().max(1000, "Notes are too long").optional(),
+  cost: z.number().min(0).max(99_999_999).optional(),
+  items: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        serviceItemId: z.string().min(1).optional(),
+        action: z.enum(SERVICE_ACTIONS).optional(),
+        cost: z.number().min(0).max(99_999_999).optional(),
+        brand: z.string().trim().max(200, "Brand is too long").optional(),
+        notes: z.string().trim().max(1000, "Notes are too long").optional(),
+      }),
+    )
+    .max(200)
+    .default([]),
+  expectedVersion: z.number().int().min(0).optional(),
+});
+export type UpdateServiceRecordInput = z.infer<typeof updateServiceRecordSchema>;
+
 export const completionSchema = z.object({
   completeBasic: z.literal(true),
   engineOilAndFilter: z.literal(true),

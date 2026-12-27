@@ -80,7 +80,7 @@ function Results({ results, q }: { results: SearchResults; q: string }) {
                   <p className="font-semibold">{e.name}</p>
                   {e.machineNumber && <p className="text-sm text-muted-foreground">{e.machineNumber}</p>}
                 </div>
-                <StatusBadge status={e.status} />
+                <StatusBadge status={e.status} monthlyMode={e.monthlyMode} />
               </CardContent>
             </Card>
           </Link>

@@ -4,6 +4,7 @@ import {
   dashboardRangeFromDays,
   getAlerts,
   getDashboardSummary,
+  getMachineHoursDetail,
   getMonthlyHoursTrend,
   getMonthlyRevenueTrend,
   getOverduePayments,
@@ -321,34 +322,101 @@ describe("getAlerts", () => {
   });
 });
 
-describe("the Total Amount detail", () => {
-  it("splits out GST and unbilled work, and adds up to the card", async () => {
-    const t = await createTenant("dash-detail");
-    const day = (d: string) => new Date(`${d}T00:00:00.000Z`);
+describe("the date filter reaches every figure", () => {
+  let t: TestTenant;
+  const range = dashboardRangeFromDays;
+  const day = (d: string) => new Date(`${d}T00:00:00.000Z`);
+  const all = range("2025-01-01", "2026-12-31");
+
+  beforeAll(async () => {
+    t = await createTenant("dash-range");
+    const { businessId, excavatorId, customerId, siteId, operatorId } = t;
+    await db.site.update({ where: { id: siteId }, data: { bucketRate: 1000 } });
+    const august = await insertBill(t, { customerId, total: "1000.00", billDate: day("2025-08-31") });
+    await insertBill(t, { customerId, total: "500.50", billDate: day("2025-09-01") });
+    // August's bill is paid in September.
+    await db.payment.create({ data: { businessId, billId: august.id, amount: 1000, date: day("2025-09-10") } });
+    await db.bill.update({ where: { id: august.id }, data: { paidAmount: 1000, status: "PAID" } });
+    const job = { businessId, excavatorId, customerId, siteId, operatorId, startHourMeter: 0, status: "COMPLETED", attachment: "Bucket" };
+    // 10 hours over 10 days, 4 of them in September; never had a daily log.
+    await db.workSession.create({ data: { ...job, startDate: day("2025-08-26"), endDate: day("2025-09-04"), totalHours: 10 } });
+    // 3 + 5 hours by daily log.
+    await db.workSession.create({
+      data: {
+        ...job, startDate: day("2025-08-30"), endDate: day("2025-09-02"), totalHours: 8,
+        dailyLogs: { create: [{ date: day("2025-08-30"), hoursWorked: 3, attachment: "Breaker" }, { date: day("2025-09-02"), hoursWorked: 5, attachment: "Bucket" }] },
+      },
+    });
+  });
+  afterAll(async () => {
+    if (t) await cleanupTenant(t.businessId);
+  });
+
+  const cards = async (from: string, to: string) => (await getDashboardSummary(t.businessId, range(from, to))).cards;
+
+  it("Total and Pending are for the range, and equal the all-time figures over all time", async () => {
+    // September: its bill, plus 5 logged hours not billed yet at 1000. The payment was for August's bill.
+    expect(await cards("2025-09-01", "2025-09-30")).toMatchObject({
+      revenueThisMonth: 500.5, amountReceivedInRange: 1000, totalAmountInRange: 5500.5, pendingAmountInRange: 5500.5,
+    });
+    expect((await cards("2025-09-01", "2025-09-30")).totalAmountDetail).toMatchObject({
+      billsCount: 1, billed: 500.5, rental: 0, unbilled: 5000, unbilledHours: 5, paid: 0,
+    });
+    expect(await cards("2025-07-01", "2025-07-31")).toMatchObject({
+      revenueThisMonth: 0, amountReceivedInRange: 0, totalAmountInRange: 0, pendingAmountInRange: 0, hoursThisMonth: 0,
+    });
+    const every = (await getDashboardSummary(t.businessId, all)).cards;
+    expect(every.totalAmountInRange).toBe(every.totalRevenueAllTime);
+    expect(every.pendingAmountInRange).toBe(every.pendingAmount);
+  });
+
+  it("the Total Amount detail splits out GST and monthly hire, and adds up to the card", async () => {
+    const g = await createTenant("dash-detail");
     try {
-      const { businessId, customerId, siteId, excavatorId, operatorId } = t;
-      await db.site.update({ where: { id: siteId }, data: { bucketRate: 1000 } });
-      const bill = { businessId, customerId, billType: "GST", billDate: day("2025-09-05"), letterhead: {} };
+      const bill = { businessId: g.businessId, customerId: g.customerId, billType: "GST", billDate: day("2025-09-05"), letterhead: {} };
       await db.bill.create({ data: { ...bill, billNumber: "G-1", subtotal: 1000, cgst: 90, sgst: 90, totalAmount: 1180, paidAmount: 180, status: "PARTIAL" } });
       await db.bill.create({ data: { ...bill, billNumber: "G-2", subtotal: 100, igst: 18, totalAmount: 118 } });
-      // Outside the dates: counts nowhere below.
-      await db.bill.create({ data: { ...bill, billNumber: "G-3", billDate: day("2025-08-31"), subtotal: 999, totalAmount: 999 } });
-      await db.workSession.create({
-        data: {
-          businessId, customerId, siteId, excavatorId, operatorId, startHourMeter: 0, status: "COMPLETED", attachment: "Bucket",
-          startDate: day("2025-09-02"), endDate: day("2025-09-02"), totalHours: 5,
-          dailyLogs: { create: [{ date: day("2025-09-02"), hoursWorked: 5, attachment: "Bucket" }] },
-        },
-      });
-      const { cards } = await getDashboardSummary(businessId, dashboardRangeFromDays("2025-09-01", "2025-09-30"));
-      expect(cards.totalAmountDetail).toEqual({
-        billsCount: 2, billed: 1298, billedBeforeGst: 1100, gst: 198, rental: 0,
-        unbilled: 5000, unbilledHours: 5, unpricedHours: 0, paid: 180,
-      });
-      expect(cards.totalAmountInRange).toBe(6298);
-      expect(cards.pendingAmountInRange).toBe(6118);
+      const c = (await getDashboardSummary(g.businessId, range("2025-09-01", "2025-09-30"))).cards;
+      const d = c.totalAmountDetail;
+      expect(d).toMatchObject({ billsCount: 2, billed: 1298, billedBeforeGst: 1100, gst: 198, paid: 180 });
+      expect(d.billed + d.rental + d.unbilled).toBe(c.totalAmountInRange);
+      expect(c.totalAmountInRange - d.paid).toBe(c.pendingAmountInRange);
+      // Revenue's Detail, and Pending's: what the customers listed owe is the unpaid part of the bills.
+      expect(d.billed + d.rental).toBe(c.revenueThisMonth);
+      const owed = await getPaymentCollectionStatus(g.businessId, range("2025-09-01", "2025-09-30"));
+      const listed = [...owed.partialCustomers, ...owed.overdueCustomers].reduce((n, x) => n + x.pending, 0);
+      expect(listed).toBe(d.billed - d.paid);
+      expect(listed + d.rental + d.unbilled).toBe(c.pendingAmountInRange);
     } finally {
-      await cleanupTenant(t.businessId);
+      await cleanupTenant(g.businessId);
     }
+  });
+
+  it("hours count only the days inside the range, also in the middle of a long job", async () => {
+    expect((await cards("2025-09-01", "2025-09-30")).hoursThisMonth).toBe(9); // 4 of the 10 + 5 logged
+    expect((await cards("2025-08-28", "2025-08-28")).hoursThisMonth).toBe(1); // neither start nor end day
+    expect((await getDashboardSummary(t.businessId, all)).cards.hoursThisMonth).toBe(18);
+  });
+
+  it("the charts and the hours Detail add up to the cards", async () => {
+    for (const [from, to, points] of [["2025-08-20", "2025-09-10", 22], ["2025-08-28", "2026-01-15", 6], ["2025-09-02", "2025-09-02", 1]] as const) {
+      const r = range(from, to);
+      const [c, hours, revenue, machines] = await Promise.all([
+        cards(from, to), getMonthlyHoursTrend(t.businessId, r), getMonthlyRevenueTrend(t.businessId, r), getMachineHoursDetail(t.businessId, r),
+      ]);
+      expect(hours).toHaveLength(points);
+      expect(new Set(hours.map((h) => h.month)).size).toBe(points);
+      expect(hours.reduce((n, h) => n + h.hours, 0)).toBeCloseTo(c.hoursThisMonth, 2);
+      expect(revenue.reduce((n, h) => n + h.revenue, 0)).toBeCloseTo(c.revenueThisMonth, 2);
+      expect(machines[0].hours).toBe(c.hoursThisMonth);
+    }
+  });
+
+  it("recent activity is what happened in the range, by its own date", async () => {
+    const september = await getRecentActivity(t.businessId, 20, range("2025-09-01", "2025-09-30"));
+    expect(september.map((e) => [e.kind, e.at.toISOString().slice(0, 10)])).toEqual([
+      ["payment", "2025-09-10"], ["work-stopped", "2025-09-04"], ["work-stopped", "2025-09-02"], ["bill", "2025-09-01"],
+    ]);
+    expect(await getRecentActivity(t.businessId, 20, range("2025-07-01", "2025-07-31"))).toEqual([]);
   });
 });
