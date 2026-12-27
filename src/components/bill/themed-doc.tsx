@@ -43,7 +43,9 @@ export function ThemedDoc({
   const { show } = branding;
   const theme = themeFor(branding);
   const page = pageOf(theme);
-  const logo = lh.logoLeftUrl ?? lh.logoRightUrl;
+  const both = branding.logoPosition === "both";
+  const logo = both ? lh.logoLeftUrl : (lh.logoLeftUrl ?? lh.logoRightUrl);
+  const rightLogo = both ? lh.logoRightUrl : null;
   const mark = preview ? "Preview" : (doc.stamp ?? (show.watermark ? lh.businessName : null));
   const bank = show.bank && doc.showPayment ? lh.bankAccount : null;
   const upi = show.bank && doc.showPayment ? lh.upiId : null;
@@ -82,7 +84,7 @@ export function ThemedDoc({
             // eslint-disable-next-line @next/next/no-img-element
             <img className="bt-logo" src={logo} alt="" />
           ) : (
-            editLinks && (
+            editLinks && !rightLogo && (
               <Link href="/settings/bill-themes" className="bt-add" data-screen-only>
                 + Add logo
               </Link>
@@ -106,6 +108,10 @@ export function ThemedDoc({
               </p>
             )}
           </div>
+          {rightLogo && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img className="bt-logo bt-logo-2" src={rightLogo} alt="" />
+          )}
         </header>
 
         {doc.machine && theme === "machine" && (

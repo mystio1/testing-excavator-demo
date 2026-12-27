@@ -30,6 +30,10 @@
 .bt-logo-center .bt-head { flex-wrap: wrap; }
 .bt-logo-center .bt-logo, .bt-logo-center .bt-head > .bt-add { margin: 0 auto; }
 .bt-logo-center .bt-logo { flex: 0 0 100%; max-width: 100%; }
+/* One logo on each side: smaller, so the business name keeps its room. */
+.bt-logo-both .bt-logo { max-width: 100px; }
+.bt-logo-both .bt-logo-2 { order: 3; }
+.bt-logo-both .bt-title { max-width: 34%; }
 .bt-biz { flex: 1 1 0; min-width: 0; }
 .bt-name { font-size: 1.75em; line-height: 1.2; font-weight: 800; color: var(--ink); }
 .bt-title { flex: 0 1 auto; max-width: 42%; text-align: right; }
@@ -246,6 +250,13 @@
 .bt-letter .bt-grand { border: 1px solid var(--c); }
 .bt-letter .bt-end { padding-top: 6px; }
 
+/* The centred themes: logos beside the business name, the title on a row of its own below. */
+.bt-slip.bt-logo-both .bt-head, .bt-letter.bt-logo-both .bt-head { display: flex; flex-wrap: wrap; }
+.bt-slip.bt-logo-both .bt-logo, .bt-letter.bt-logo-both .bt-logo { margin: 0; }
+.bt-slip.bt-logo-both .bt-head { gap: 6px; }
+.bt-slip.bt-logo-both .bt-logo { max-width: 56px; }
+.bt-slip.bt-logo-both .bt-title, .bt-letter.bt-logo-both .bt-title, .bt-total.bt-logo-both .bt-title { flex: 0 0 100%; max-width: 100%; order: 9; }
+
 /* ---- printing ---- */
 .bt-print-root { display: none; }
 @media print {
@@ -259,4 +270,5 @@
   /* "aside, nav, header { display: none }" in globals.css is about the app's own header. */
   .bt header.bt-head { display: flex !important; }
   .bt-slip header.bt-head, .bt-letter header.bt-head { display: block !important; }
+  .bt-slip.bt-logo-both header.bt-head, .bt-letter.bt-logo-both header.bt-head { display: flex !important; }
 }

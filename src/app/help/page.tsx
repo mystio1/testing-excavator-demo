@@ -6,12 +6,13 @@ import { SupportContact } from "@/components/support-contact";
 import { usePageTitle } from "@/components/page-title";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { supportMailto } from "@/lib/support-contact";
+import { useHelpMailto } from "@/lib/use-help-mailto";
 
 /** Customer support, open to everyone: signed in or not, owner or operator, frozen account or not.
  * (/support is something else: TrackMarg's own console.) */
 export default function HelpPage() {
   const router = useRouter();
+  const mailto = useHelpMailto();
   usePageTitle("Help & Support");
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-lg flex-col gap-5 px-4 pt-[max(env(safe-area-inset-top),1.25rem)] pb-8">
@@ -35,13 +36,13 @@ export default function HelpPage() {
       <Card>
         <CardContent className="flex flex-col gap-5">
           <SupportContact />
-          <Button size="lg" className="h-12 text-base" nativeButton={false} render={<a href={supportMailto("Help with TrackMarg")} />}>
+          <Button size="lg" className="h-12 text-base" nativeButton={false} render={<a href={mailto} />}>
             Email support
           </Button>
         </CardContent>
       </Card>
       <p className="text-sm text-muted-foreground">
-        Please write your business name and phone number, and what you need help with. Never send your password or PIN.
+        The email opens with your business code, name and phone number. Fill in anything left blank and write your reason to contact. Never send your password or PIN.
       </p>
     </main>
   );

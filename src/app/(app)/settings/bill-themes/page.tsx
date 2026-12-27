@@ -60,7 +60,8 @@ export default function BillThemesPage() {
 
 const saved = (d: Data) => ({
   branding: d.branding ?? { ...DEFAULT_BRANDING, themeId: ORIGINAL_LOOK as BillBranding["themeId"] },
-  logo: d.letterhead.logoLeftUrl ?? d.letterhead.logoRightUrl ?? "",
+  logo: d.letterhead.logoLeftUrl ?? "",
+  logoRight: d.letterhead.logoRightUrl ?? "",
   signature: d.letterhead.signatureUrl ?? "",
 });
 
@@ -81,7 +82,7 @@ function Editor({ data }: { data: Data }) {
     setDone(false);
     setDraft((d) => ({ ...d, branding: { ...d.branding, ...change } }));
   };
-  const setImage = (change: { logo?: string; signature?: string }) => {
+  const setImage = (change: { logo?: string; logoRight?: string; signature?: string }) => {
     setDone(false);
     setDraft((d) => ({ ...d, ...change }));
   };
@@ -96,7 +97,9 @@ function Editor({ data }: { data: Data }) {
       method: "PATCH",
       body: JSON.stringify({
         branding: next.branding,
+        // The right logo goes along with any logo change: it tells the server each side is meant exactly.
         ...(next.logo === base.logo ? {} : { logoUrl: next.logo }),
+        ...(next.logo === base.logo && next.logoRight === base.logoRight ? {} : { logoRightUrl: next.logoRight }),
         ...(next.signature === base.signature ? {} : { signatureUrl: next.signature }),
       }),
     });
@@ -123,12 +126,15 @@ function Editor({ data }: { data: Data }) {
   }, [dirty]);
 
   const letterhead = useMemo<BillLetterhead>(
-    () => ({ ...data.letterhead, logoLeftUrl: draft.logo || null, logoRightUrl: null, signatureUrl: draft.signature || null }),
-    [data.letterhead, draft.logo, draft.signature],
+    () => ({ ...data.letterhead, logoLeftUrl: draft.logo || null, logoRightUrl: draft.logoRight || null, signatureUrl: draft.signature || null }),
+    [data.letterhead, draft.logo, draft.logoRight, draft.signature],
   );
   const doc = useMemo(() => sampleDoc(type, letterhead), [type, letterhead]);
   const original = branding.themeId === ORIGINAL_LOOK;
   const premiumMark = locked.length > 0;
+  const customLogo = branding.logoPosition === "center";
+  // Machine Bill has always printed a logo on each side that has one.
+  const twoLogos = branding.logoPosition === "both" || original;
 
   return (
     <div>
@@ -164,8 +170,8 @@ function Editor({ data }: { data: Data }) {
             </div>
             {original && (
               <p className="text-xs text-muted-foreground">
-                Machine Bill is for bills only. Quotations, work slips and receipts use Classic. Its own logo, colour and
-                tagline are under Bill Letterhead in Settings.
+                Machine Bill is for bills only. Quotations, work slips and receipts use Classic. Its own colour and tagline
+                are under Bill Letterhead in Settings.
               </p>
             )}
           </CardContent>
@@ -181,17 +187,58 @@ function Editor({ data }: { data: Data }) {
           </Section>
 
           <Section title="Logo">
-            <ImageUploadField key={`logo-${round}`} name="logo" label="Picture" defaultValue={draft.logo} maxBytes={MAX_PICK_BYTES} onChange={(logo) => setImage({ logo })} />
             <Choice
-              label="Logo position"
-              value={branding.logoPosition}
+              label="Logo style"
+              value={customLogo ? "custom" : "existing"}
               options={[
-                { value: "left", label: "Left" },
-                { value: "right", label: "Right" },
-                { value: "center", label: "Centre", premium: true },
+                { value: "existing", label: "Existing" },
+                { value: "custom", label: "Customized", premium: true },
               ]}
-              onChange={(logoPosition) => set({ logoPosition })}
+              onChange={(style) => {
+                if ((style === "custom") !== customLogo) set({ logoPosition: style === "custom" ? "center" : draft.logo && draft.logoRight ? "both" : "left" });
+              }}
             />
+            {customLogo ? (
+              <div className="flex flex-col items-start gap-2 text-sm">
+                <p>Your logo is printed in the centre, above your business name.</p>
+                {data.plan !== "premium" && (
+                  <>
+                    <p className="font-semibold">A customized logo needs Premium. You can see it in the preview, but not save it.</p>
+                    <Button type="button" variant="outline" className="h-11 px-4" onClick={() => setUpgrade(true)}>
+                      How to get Premium
+                    </Button>
+                  </>
+                )}
+              </div>
+            ) : (
+              <Choice
+                label="Logo position"
+                value={branding.logoPosition}
+                options={[
+                  { value: "left", label: "Left only" },
+                  { value: "right", label: "Right only" },
+                  { value: "both", label: "Both sides" },
+                ]}
+                onChange={(logoPosition) => set({ logoPosition })}
+              />
+            )}
+            {original && <p className="text-xs text-muted-foreground">Machine Bill prints a logo on each side where you add one. Position is for the other documents.</p>}
+            {twoLogos ? (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <ImageUploadField key={`left-${round}`} name="logo" label="Left logo" defaultValue={draft.logo} maxBytes={MAX_PICK_BYTES} onChange={(logo) => setImage({ logo })} />
+                <ImageUploadField key={`right-${round}`} name="logoRight" label="Right logo" defaultValue={draft.logoRight} maxBytes={MAX_PICK_BYTES} onChange={(logoRight) => setImage({ logoRight })} />
+              </div>
+            ) : (
+              <ImageUploadField
+                key={`logo-${round}`}
+                name="logo"
+                label="Picture"
+                defaultValue={draft.logo || draft.logoRight}
+                maxBytes={MAX_PICK_BYTES}
+                // One logo is shown, so removing it must not bring up the other side's.
+                onChange={(logo) => setImage(logo ? { logo } : { logo, logoRight: "" })}
+              />
+            )}
           </Section>
 
           <Section title="Your signature">

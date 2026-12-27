@@ -46,7 +46,8 @@ export const brandingSchema = z
       .regex(/^#[0-9a-fA-F]{6}$/, "Colour must look like #1f4e8c")
       .transform((v) => v.toLowerCase())
       .default(COLOR_PRESETS[0].value),
-    logoPosition: z.enum(["left", "right", "center"]).default("left"),
+    // "both" prints the left and the right logo; the others print one.
+    logoPosition: z.enum(["left", "right", "both", "center"]).default("left"),
     signatureType: z.enum(["upload", "draw"]).default("upload"),
     textScale: z.number().min(0.85).max(1.25).default(1),
     show: z

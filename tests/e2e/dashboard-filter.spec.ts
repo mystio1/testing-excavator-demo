@@ -23,7 +23,7 @@ test("the Home date filter changes everything below it", async ({ page, yard }) 
     await page.getByRole("button", { name: "Apply" }).click();
 
     const shown = async () => {
-      await expect(cards.getByText("₹4,321")).toHaveCount(3); // Revenue, Total, Pending
+      await expect(cards.getByText("₹4,321")).toHaveCount(2); // Total and Pending; a bill is not revenue
       await expect(page.getByText("Revenue — 1 Sep 25 – 30 Sep 25")).toBeVisible();
       await expect(page.getByText("Bill OLD-1 generated for Shree Constructions")).toBeVisible();
     };
@@ -32,8 +32,7 @@ test("the Home date filter changes everything below it", async ({ page, yard }) 
     await shown();
     const chart = page.locator('[data-slot="card"]', { hasText: "Revenue — 1 Sep 25" });
     await chart.scrollIntoViewIfNeeded();
-    // The line rises to the bill's day: a flat or missing line has no height.
-    await expect.poll(async () => (await chart.locator(".recharts-area-curve").boundingBox())?.height ?? 0).toBeGreaterThan(50);
+    await expect(chart.locator(".recharts-area-curve")).toBeAttached(); // flat: no work in these dates
     await page.waitForTimeout(2_500); // the charts draw themselves in
     await chart.screenshot({ path: test.info().outputPath("chart.png") });
     await page.screenshot({ path: test.info().outputPath("september.png"), fullPage: true });
@@ -51,8 +50,9 @@ test("the Home date filter changes everything below it", async ({ page, yard }) 
 
     await page.getByRole("button", { name: "Revenue detail" }).click();
     await expect(detail).toContainText("Revenue — 1 Sep 25 – 30 Sep 25");
-    await expect(detail).toContainText("Bills made (1)₹4,321");
-    await expect(detail).toContainText("Not in revenue yet");
+    await expect(detail).toContainText("Work done (hours × set rate)");
+    await expect(detail).toContainText("− Diesel₹0");
+    await expect(detail).not.toContainText("₹4,321");
     await page.waitForTimeout(400);
     await page.screenshot({ path: test.info().outputPath("revenue-detail.png") });
     await page.keyboard.press("Escape");

@@ -223,7 +223,7 @@ export async function updateDieselPrice(
 export async function updateBillBranding(
   businessId: string,
   actor: AuditActor,
-  input: { branding: BillBranding; logoUrl?: string; signatureUrl?: string },
+  input: { branding: BillBranding; logoUrl?: string; logoRightUrl?: string; signatureUrl?: string },
 ) {
   return withTx(undefined, async (tx) => {
     await lockBusiness(tx, businessId);
@@ -238,12 +238,15 @@ export async function updateBillBranding(
       where: { id: businessId },
       data: {
         billBranding: input.branding,
-        // Themes print one logo. Removing it here removes it from the older two-logo layout too.
-        ...(input.logoUrl === undefined || input.logoUrl === logo
-          ? {}
-          : input.logoUrl
-            ? { logoLeftUrl: input.logoUrl }
-            : { logoLeftUrl: null, logoRightUrl: null }),
+        ...(input.logoRightUrl !== undefined
+          ? // Each side is set on its own.
+            { ...(input.logoUrl === undefined ? {} : { logoLeftUrl: input.logoUrl || null }), logoRightUrl: input.logoRightUrl || null }
+          : // Installed apps know one logo. Removing it there removes it from both sides.
+            input.logoUrl === undefined || input.logoUrl === logo
+            ? {}
+            : input.logoUrl
+              ? { logoLeftUrl: input.logoUrl }
+              : { logoLeftUrl: null, logoRightUrl: null }),
         ...(input.signatureUrl === undefined ? {} : { signatureUrl: input.signatureUrl || null }),
       },
       select: { billBranding: true, ...LETTERHEAD_SELECT },

@@ -160,12 +160,10 @@ export default function DashboardPage() {
           exactValue={formatCurrency(cards.revenueThisMonth)}
           trendPct={cards.revenueTrendPct}
           action={
-            cards.totalAmountDetail && (
+            cards.revenueDetail && (
               <RevenueDetailButton
                 name={isThisMonth ? "Monthly Revenue" : "Revenue"}
-                detail={cards.totalAmountDetail}
-                revenue={cards.revenueThisMonth}
-                total={cards.totalAmountInRange}
+                detail={cards.revenueDetail}
                 periodLabel={periodLabel}
               />
             )

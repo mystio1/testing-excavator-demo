@@ -492,9 +492,9 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
     keywords: ["dashboard", "home", "revenue", "amount received", "total amount", "pending amount", "kitna aaya", "kamai", "hisab"],
     body:
       "The date filter at the top of Home applies to every figure below it; it starts on this month.\n" +
-      "- Revenue: bills dated in the chosen dates, including GST, plus monthly rental. Its Detail button shows the parts, and the work not billed yet.\n" +
+      "- Revenue: approved hours worked in the chosen dates × the site's set rate, plus monthly rental, minus diesel, billed or not. Detail lists machines.\n" +
       "- Amount Received: payments dated in the chosen dates.\n" +
-      "- Total Amount: Revenue plus approved work in those dates not yet billed (valued at site rates). Its Detail button shows each part.\n" +
+      "- Total Amount: bills dated in those dates (including GST) plus monthly rental plus approved work in those dates not yet billed (at site rates). Detail shows each part.\n" +
       "- Pending Amount: Total Amount minus what has been paid on those bills. Its Detail button shows the parts and which customers owe. All-time pending is written under the filter.\n" +
       "The Collection Summary's Detail button lists each customer with a bill in those dates: name, received and remaining.\n" +
       "The charts, hours, profit, collection summary, top customers and recent activity follow the same dates. Total Customers and alerts do not.",
@@ -513,7 +513,7 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
     keywords: ["mismatch", "different", "match nahi", "alag", "galat total", "pending different", "hours different", "reconcile"],
     body:
       "Different screens measure different things:\n" +
-      "- Dashboard figures are for the dates chosen at the top of Home; Revenue is by bill date, including GST.\n" +
+      "- Dashboard figures are for the dates chosen at the top of Home; Revenue is hours × set rate minus diesel, by work date; Total and Pending use bills by bill date, including GST.\n" +
       "- Site Analysis values approved work by work date, excluding GST and bill charges, and does not include Summary or Direct bills.\n" +
       "- Customer and dashboard Pending include work not billed yet.\n" +
       "- An operator's reading counts in the hours once it is approved.\n" +

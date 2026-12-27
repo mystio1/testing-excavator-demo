@@ -16,7 +16,7 @@ export function UpgradeDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         <ul className="list-disc space-y-1 pl-5">
           <li>10 more bill themes</li>
           <li>Any colour you like</li>
-          <li>A centred logo and a watermark</li>
+          <li>A customized (centred) logo and a watermark</li>
           <li>Bills without the TrackMarg line</li>
         </ul>
         <p className="text-muted-foreground">

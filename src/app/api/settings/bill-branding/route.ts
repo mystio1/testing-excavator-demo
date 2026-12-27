@@ -23,7 +23,7 @@ export const GET = withApi("settings.bill-branding.get", async () => {
 });
 
 // A stored image may be up to 400 KB (the older limit); a changed one is held to 300 KB.
-const MAX_BODY_BYTES = 2 * Math.ceil((400 * 1024 * 4) / 3) + 8 * 1024;
+const MAX_BODY_BYTES = 3 * Math.ceil((400 * 1024 * 4) / 3) + 8 * 1024;
 
 export const PATCH = withApi("settings.bill-branding.update", async (req) => {
   const auth = await requireBusinessApi();

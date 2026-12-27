@@ -225,7 +225,9 @@ export function buildBillLetterheadSchema(stored: StoredLetterheadImages = {}) {
 export function buildBillBrandingSchema(stored: StoredLetterheadImages = {}) {
   return z.object({
     branding: brandingSchema,
+    // Without logoRightUrl (installed apps), logoUrl is "the" logo; with it, it is the left one.
     logoUrl: letterheadImage("Logo", stored.logoLeftUrl ?? stored.logoRightUrl),
+    logoRightUrl: letterheadImage("Right logo", stored.logoRightUrl),
     signatureUrl: letterheadImage("Signature", stored.signatureUrl),
   });
 }

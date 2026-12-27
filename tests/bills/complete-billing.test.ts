@@ -336,6 +336,22 @@ describe("themes and the plan", () => {
     ok(await updateBillBranding(t.businessId, t.actor, { branding: DEFAULT_BRANDING }));
   });
 
+  it("the free plan saves a logo on each side, and each side can be removed on its own", async () => {
+    const save = async (images: object) =>
+      expect((await brandingPATCH(req("PATCH", "/x", { body: { branding: look({ logoPosition: "both" }), ...images } }), undefined)).status).toBe(200);
+    const stored = () => db.business.findUniqueOrThrow({ where: { id: t.businessId }, select: { logoLeftUrl: true, logoRightUrl: true } });
+    await save({ logoUrl: PNG, logoRightUrl: PNG });
+    expect(await stored()).toEqual({ logoLeftUrl: PNG, logoRightUrl: PNG });
+    await save({});
+    expect(await stored()).toEqual({ logoLeftUrl: PNG, logoRightUrl: PNG });
+    await save({ logoUrl: "", logoRightUrl: PNG });
+    expect(await stored()).toEqual({ logoLeftUrl: null, logoRightUrl: PNG });
+    // An installed app only knows "the" logo: removing it there clears both sides.
+    await save({ logoUrl: "" });
+    expect(await stored()).toEqual({ logoLeftUrl: null, logoRightUrl: null });
+    expect((await brandingPATCH(req("PATCH", "/x", { body: { branding: look({}), logoRightUrl: SVG } }), undefined)).status).toBe(422);
+  });
+
   it("premium saves it; after a downgrade issued bills keep their look and new ones use free options", async () => {
     await plan("premium");
     const fancy = look({ themeId: "machine", color: "#123456", textScale: 1.1 });

@@ -10,6 +10,7 @@ import type { getDashboardSummary, PaymentCollectionCustomer } from "@/lib/servi
 import type { Plain } from "@/lib/plain";
 
 type Detail = Plain<Awaited<ReturnType<typeof getDashboardSummary>>>["cards"]["totalAmountDetail"];
+type RevenueDetail = Plain<Awaited<ReturnType<typeof getDashboardSummary>>>["cards"]["revenueDetail"];
 
 /** The "Detail" link on a money card, and the popup it opens. */
 function DetailDialog({ name, periodLabel, children }: { name: string; periodLabel: string; children: ReactNode }) {
@@ -97,33 +98,52 @@ export function TotalDetailButton({
   );
 }
 
-/** What the Revenue card is made of, and the work it leaves out until it is billed. */
-export function RevenueDetailButton({
-  name,
-  detail,
-  revenue,
-  total,
-  periodLabel,
-}: {
-  name: string;
-  detail: Detail;
-  revenue: number;
-  total: number;
-  periodLabel: string;
-}) {
+/** What the Revenue card is made of: hours x set rate, plus monthly hire, minus diesel. */
+export function RevenueDetailButton({ name, detail: d, periodLabel }: { name: string; detail: RevenueDetail; periodLabel: string }) {
   return (
     <DetailDialog name={name} periodLabel={periodLabel}>
-      <Section title="How the revenue is made">
-        <BilledLines detail={detail} />
-        <Total label={name} value={revenue} tone="text-working" />
+      <Section title="Work done (hours × set rate)">
+        {d.machines.filter((m) => m.hours > 0).map((m) => (
+          <Sub key={m.id} label={`${m.name}: ${formatHours(m.hours)}`} value={m.value} />
+        ))}
+        <Line label={`All machines (${formatHours(d.hours)})`} value={d.workValue} />
+        {d.unpricedHours > 0 && (
+          <Warn>
+            {formatHours(d.unpricedHours)} worked with no rate set — counted as ₹0. Set the site rate in Site Analysis.
+          </Warn>
+        )}
+        {(d.rental !== 0 || d.hireHours > 0) && (
+          <Line label={d.hireHours > 0 ? `Monthly hire (${formatHours(d.hireHours)})` : "Monthly hire"} value={d.rental} />
+        )}
       </Section>
 
-      <Section title="Not in revenue yet">
-        <UnbilledLines detail={detail} />
-        <Total label="Total Amount" value={total} tone="text-primary-text" />
+      <Section title="Diesel">
+        {d.machines.filter((m) => m.litres > 0 || m.diesel > 0).map((m) => (
+          <Sub
+            key={m.id}
+            label={
+              m.fromPurchases
+                ? `${m.name}: diesel purchases recorded`
+                : d.dieselPricePerLitre == null
+                  ? `${m.name}: ${m.litres} L — no diesel price`
+                  : `${m.name}: ${m.litres} L × ${formatCurrency(d.dieselPricePerLitre)}`
+            }
+            value={m.diesel}
+          />
+        ))}
+        <Line label="− Diesel" value={-d.diesel} />
+        {d.uncostedLitres > 0 && (
+          <Warn>
+            {d.uncostedLitres} L of diesel is not subtracted because no diesel price is set.{" "}
+            <Link href="/settings" className="font-semibold underline">
+              Set it in Settings
+            </Link>.
+          </Warn>
+        )}
+        <Total label={name} value={d.revenue} tone={d.revenue < 0 ? "text-destructive" : "text-working"} />
       </Section>
 
-      <Note>Bills count by bill date, paid or not. Work is added here once you make its bill.</Note>
+      <Note>Counts all approved work on the day it was done, billed or not. Bills, GST and payments do not change it.</Note>
     </DetailDialog>
   );
 }

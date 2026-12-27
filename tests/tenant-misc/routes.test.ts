@@ -134,10 +134,12 @@ describe("authentication", () => {
     expect(Object.keys(body).sort()).toEqual([
       "alerts",
       "assistantEnabled",
+      "businessCode",
       "businessName",
       "frozen",
       "hasPin",
       "ownerName",
+      "ownerPhone",
     ]);
     expect(body.frozen).toBe(false);
   });

@@ -19,12 +19,15 @@ export const GET = withApi("layout.get", async () => {
     // so a business it is turned off for never sees the button at all. The
     // routes refuse independently — this is about not offering something that
     // would then fail.
-    db.business.findFirst({ where: { id: businessId }, select: { assistantEnabled: true } }),
+    db.business.findFirst({ where: { id: businessId }, select: { assistantEnabled: true, code: true, phone: true } }),
   ]);
 
   return json({
     businessName,
     ownerName,
+    // Filled into the Help & Support email (lib/use-help-mailto.ts).
+    businessCode: business?.code ?? null,
+    ownerPhone: business?.phone ?? null,
     alerts,
     frozen: businessFrozen,
     hasPin: !!user?.appPinHash,

@@ -170,6 +170,7 @@ export function entriesCte(scope: Scope): Prisma.Sql {
              COALESCE(NULLIF(trim(e."operatorLabel"), ''), op.name) AS "operatorName",
              exc.name AS "excavatorName", exc."machineNumber" AS "machineNumber",
              (bi.id IS NOT NULL) AS billed,
+             (mh.id IS NOT NULL) AS "onHire",
              bi.amount AS "biAmount",
              ${BILL_PAID_FRACTION_SQL} AS "paidFrac",
              -- unbilled valuation: hours x the rate in force on the work date (OTHER is unpriced)
@@ -614,6 +615,29 @@ export async function getWorkTotals(businessId: string, from: Date, to: Date) {
            COALESCE(sum(hours) FILTER (WHERE NOT billed), 0)::float8 AS "unbilledHours"
     FROM val WHERE date >= ${from}::timestamp AND date <= ${to}::timestamp`);
   return { ...toTotals(rows[0]), unpricedHours: num(rows[0]?.unpricedHours), unbilledHours: num(rows[0]?.unbilledHours) };
+}
+
+/** Each machine's work at the site rate in force that day, billed or not (`value` never reads a bill),
+ * and the diesel it took. `hours` leaves out days on monthly hire, which earn rent instead (`hireHours`);
+ * `unpricedHours` had no rate to multiply by and count 0. */
+export async function getWorkAtSetRates(businessId: string, from: Date, to: Date) {
+  const rows = await db.$queryRaw<(AggRow & { excavatorId: string; date: Date })[]>(Prisma.sql`
+    ${entriesCte({ businessId })}
+    SELECT "excavatorId", date, sum(uv)::text AS value, sum(diesel)::float8 AS litres,
+           COALESCE(sum(hours) FILTER (WHERE NOT "onHire"), 0)::float8 AS hours,
+           COALESCE(sum(hours) FILTER (WHERE "onHire"), 0)::float8 AS "hireHours",
+           COALESCE(sum(hours) FILTER (WHERE NOT "onHire" AND rate IS NULL), 0)::float8 AS "unpricedHours"
+    FROM val WHERE date >= ${from}::timestamp AND date <= ${to}::timestamp
+    GROUP BY "excavatorId", date`);
+  return rows.map((r) => ({
+    excavatorId: r.excavatorId,
+    at: r.date,
+    value: dec(r.value as string),
+    litres: num(r.litres),
+    hours: num(r.hours),
+    hireHours: num(r.hireHours),
+    unpricedHours: num(r.unpricedHours),
+  }));
 }
 
 /** Diesel litres filled per machine in the window (approved entries only). */

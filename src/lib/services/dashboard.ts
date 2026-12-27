@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { dec, round2, sum, toNumber } from "@/lib/money";
 import { LIVE_BILL } from "@/lib/services/billLifecycle";
 import { billTotalsByCustomer } from "@/lib/services/financials";
-import { getDieselLitresByMachine, getSiteTotals, getWorkTotals } from "@/lib/services/siteAnalysis";
+import { getDieselLitresByMachine, getSiteTotals, getWorkAtSetRates, getWorkTotals } from "@/lib/services/siteAnalysis";
 import { computeServiceStatus, latestBasic } from "@/lib/services/serviceStatus";
 import { getSalaryCostsForMonth, getTotalSalaryDue } from "@/lib/services/salary";
 import { currentMonthRange } from "@/lib/utils/dates";
@@ -400,39 +400,78 @@ export async function getMonthlyHoursTrend(businessId: string, range?: Dashboard
   });
 }
 
-/** Revenue chart: bills by bill date plus monthly rental, like the Revenue card. Over the range, or
- * the last 6 months without one (older apps). */
+/** What the Revenue card and chart are worked out from, for the whole window. */
+async function loadRevenue(businessId: string, { from, to }: DashboardRange) {
+  const [work, purchases, hires, business, machines] = await Promise.all([
+    getWorkAtSetRates(businessId, from, to),
+    db.excavatorExpense.findMany({
+      where: { businessId, type: "DIESEL", date: { gte: from, lte: to } },
+      select: { excavatorId: true, date: true, amount: true },
+    }),
+    hiresFor(businessId),
+    db.business.findUniqueOrThrow({ where: { id: businessId }, select: { dieselPricePerLitre: true } }),
+    db.excavator.findMany({ where: { businessId }, select: { id: true, name: true }, orderBy: [{ name: "asc" }, { id: "asc" }] }),
+  ]);
+  return { work, purchases, hires, price: business.dieselPricePerLitre, machines };
+}
+
+/**
+ * REVENUE = hours worked x the site's set rate + monthly hire - diesel. Bills play no part.
+ * Diesel is costed per machine as in getProfitOverview: its recorded diesel purchases when there are
+ * any, otherwise its litres x the diesel price from Settings. `period` is where that choice is made:
+ * a chart passes its whole range, so that its points add up to the card.
+ */
+function revenueIn(data: Awaited<ReturnType<typeof loadRevenue>>, window: DashboardRange, period = window) {
+  const work = data.work.filter((w) => inPoint(w.at, window));
+  const hoursOf = (rows: typeof work, key: "hours" | "hireHours" | "unpricedHours" | "litres") => roundHours(rows.reduce((n, w) => n + w[key], 0));
+  const machines = data.machines.map(({ id, name }) => {
+    const own = work.filter((w) => w.excavatorId === id);
+    const bought = data.purchases.filter((p) => p.excavatorId === id && inPoint(p.date, period));
+    const litres = hoursOf(own, "litres");
+    const diesel = bought.length
+      ? sum(bought.filter((p) => inPoint(p.date, window)).map((p) => p.amount))
+      : dec(data.price).times(litres);
+    return {
+      id,
+      name,
+      hours: hoursOf(own, "hours"),
+      value: round2(sum(own.map((w) => w.value))).toNumber(),
+      litres,
+      fromPurchases: bought.length > 0,
+      diesel: round2(diesel).toNumber(),
+    };
+  });
+  const workValue = round2(sum(machines.map((m) => m.value)));
+  const diesel = round2(sum(machines.map((m) => m.diesel)));
+  const rental = hireTotal(data.hires, window.from, window.to);
+  return {
+    revenue: round2(workValue.plus(rental).minus(diesel)).toNumber(),
+    hours: hoursOf(work, "hours"),
+    hireHours: hoursOf(work, "hireHours"),
+    unpricedHours: hoursOf(work, "unpricedHours"),
+    workValue: workValue.toNumber(),
+    rental,
+    diesel: diesel.toNumber(),
+    dieselPricePerLitre: data.price == null ? null : toNumber(data.price),
+    /** Litres that cost nothing here because no diesel price is set. */
+    uncostedLitres: data.price == null ? roundHours(machines.filter((m) => !m.fromPurchases).reduce((n, m) => n + m.litres, 0)) : 0,
+    machines: machines.filter((m) => m.hours || m.value || m.litres || m.diesel),
+  };
+}
+
+/** Revenue chart, worked out like the Revenue card. Over the range, or the last 6 months without one
+ * (older apps). */
 export async function getMonthlyRevenueTrend(businessId: string, range?: DashboardRange) {
   if (range) {
-    const [allHires, rangeBills] = await Promise.all([
-      hiresFor(businessId),
-      db.bill.findMany({
-        where: { businessId, ...LIVE_BILL, billDate: { gte: range.from, lte: range.to } },
-        select: { billDate: true, totalAmount: true },
-      }),
-    ]);
-    return chartPoints(range).map((p) => {
-      const billed = sum(rangeBills.filter((b) => inPoint(b.billDate, p)).map((b) => b.totalAmount));
-      return { month: p.label, revenue: round2(billed.plus(hireTotal(allHires, p.from, p.to))).toNumber() };
-    });
+    const data = await loadRevenue(businessId, range);
+    return chartPoints(range).map((p) => ({ month: p.label, revenue: revenueIn(data, p, range).revenue }));
   }
-  const months = getTrendMonths();
-  const hires = await hiresFor(businessId);
-  const rangeStart = new Date(months[0].year, months[0].month, 1);
-  const bills = await db.bill.findMany({
-    where: { businessId, ...LIVE_BILL, billDate: { gte: rangeStart } },
-    select: { billDate: true, totalAmount: true },
+  const months = getTrendMonths().map((m) => {
+    const { start, end } = currentMonthRange(new Date(m.year, m.month, 1));
+    return { label: m.label, from: start, to: end };
   });
-
-  return months.map(({ year, month, label }) => {
-    const revenue = sum(
-      bills
-        .filter((b) => b.billDate.getFullYear() === year && b.billDate.getMonth() === month)
-        .map((b) => b.totalAmount),
-    );
-    const rental = hireTotal(hires, new Date(Date.UTC(year, month, 1)), new Date(Date.UTC(year, month + 1, 0)));
-    return { month: label, revenue: round2(revenue.plus(rental)).toNumber() };
-  });
+  const data = await loadRevenue(businessId, { from: months[0].from, to: months[months.length - 1]!.to });
+  return months.map((m) => ({ month: m.label, revenue: revenueIn(data, m).revenue }));
 }
 
 function percentChange(current: number, previous: number): number | null {
@@ -459,7 +498,6 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
     hoursThisMonth,
     hoursLastMonth,
     revenueAgg,
-    revenueLastMonthAgg,
     receivedAgg,
     pendingBillsAgg,
     totalCustomers,
@@ -472,6 +510,8 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
     siteTotals,
     receivedInRangeAgg,
     workInRange,
+    revenueDetail,
+    previousRevenue,
   ] = await Promise.all([
     db.business.findUniqueOrThrow({
       where: { id: businessId },
@@ -492,10 +532,6 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
       where: { businessId, ...LIVE_BILL, billDate: { gte: start, lte: end } },
       _sum: { totalAmount: true, paidAmount: true, cgst: true, sgst: true, igst: true },
       _count: true,
-    }),
-    db.bill.aggregate({
-      where: { businessId, ...LIVE_BILL, billDate: { gte: lastMonthStart, lte: lastMonthEnd } },
-      _sum: { totalAmount: true },
     }),
     db.payment.aggregate({
       where: { businessId },
@@ -533,12 +569,15 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
       _sum: { amount: true },
     }),
     getWorkTotals(businessId, start, end),
+    loadRevenue(businessId, { from: start, to: end }).then((d) => revenueIn(d, { from: start, to: end })),
+    loadRevenue(businessId, { from: lastMonthStart, to: lastMonthEnd }).then((d) => revenueIn(d, { from: lastMonthStart, to: lastMonthEnd })),
   ]);
 
   const hires = await hiresFor(businessId);
   const rentalAllTime = hireTotal(hires, new Date("1900-01-01"), new Date("9999-12-31"));
-  const revenueThisMonth = round2(dec(revenueAgg._sum.totalAmount).plus(hireTotal(hires, start, end))).toNumber();
-  const revenueLastMonth = round2(dec(revenueLastMonthAgg._sum.totalAmount).plus(hireTotal(hires, lastMonthStart, lastMonthEnd))).toNumber();
+  // Hours x set rate + hire - diesel. The bills of the window are only in Total and Pending below.
+  const revenueThisMonth = revenueDetail.revenue;
+  const billedAndHire = round2(dec(revenueAgg._sum.totalAmount).plus(hireTotal(hires, start, end)));
   const amountReceived = round2(receivedAgg._sum.amount).toNumber();
   const amountReceivedInRange = round2(receivedInRangeAgg._sum.amount).toNumber();
   const pendingPayments = round2(dec(pendingBillsAgg._sum.totalAmount).minus(dec(pendingBillsAgg._sum.paidAmount))).toNumber();
@@ -563,7 +602,7 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
   // The same two figures for the window: its bills, its unbilled work and its rent. Pending takes off
   // what was paid on THOSE bills (whenever it was paid), so a payment for an older bill cannot make
   // it negative. Over all time both equal the all-time figures above.
-  const totalAmountInRange = round2(dec(revenueThisMonth).plus(dec(workInRange.unbilledRevenue))).toNumber();
+  const totalAmountInRange = round2(billedAndHire.plus(dec(workInRange.unbilledRevenue))).toNumber();
   const pendingAmountInRange = round2(dec(totalAmountInRange).minus(dec(revenueAgg._sum.paidAmount))).toNumber();
   const billedInRange = round2(revenueAgg._sum.totalAmount);
   const gstInRange = round2(sum([revenueAgg._sum.cgst, revenueAgg._sum.sgst, revenueAgg._sum.igst]));
@@ -574,13 +613,13 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
     billed: billedInRange.toNumber(),
     billedBeforeGst: round2(billedInRange.minus(gstInRange)).toNumber(),
     gst: gstInRange.toNumber(),
-    rental: round2(dec(revenueThisMonth).minus(billedInRange)).toNumber(),
+    rental: round2(billedAndHire.minus(billedInRange)).toNumber(),
     unbilled: round2(workInRange.unbilledRevenue).toNumber(),
     unbilledHours: workInRange.unbilledHours,
     unpricedHours: workInRange.unpricedHours,
     paid: round2(revenueAgg._sum.paidAmount).toNumber(),
   };
-  const revenueTrendPct = percentChange(revenueThisMonth, revenueLastMonth);
+  const revenueTrendPct = percentChange(revenueThisMonth, previousRevenue.revenue);
   const hoursTrendPct = percentChange(hoursThisMonth, hoursLastMonth);
 
   const excavatorsWithStatus = excavators.map((excavator) => {
@@ -606,6 +645,8 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
     hoursTrendPct,
     revenueThisMonth,
     revenueTrendPct,
+    /** Every part of `revenueThisMonth`, for the card's Detail. */
+    revenueDetail,
     amountReceived,
     /** Payments dated inside the selected window. `revenueThisMonth` / `hoursThisMonth` (and
      * their trends) are likewise for the selected window when one is given — the names are kept

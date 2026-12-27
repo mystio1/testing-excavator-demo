@@ -39,6 +39,16 @@ describe("the 15 themes", () => {
     }
   });
 
+  it.each(BILL_THEMES.map((t) => t.id))("%s prints one logo or one on each side, as chosen", (id) => {
+    const logos = (over: Partial<BillLetterhead>, logoPosition: BillBranding["logoPosition"]) =>
+      (render(sampleDoc("excavator", { ...LETTERHEAD, ...over }), themed(id, { logoPosition })).match(/<img class="bt-logo[^>]*>/g) ?? []).map((t) => /src="([^"]*)"/.exec(t)![1]);
+    const two = { logoLeftUrl: "L", logoRightUrl: "R" };
+    expect(logos(two, "both")).toEqual(["L", "R"]);
+    expect(logos(two, "left")).toEqual(["L"]);
+    expect(logos({ logoRightUrl: "R" }, "both")).toEqual(["R"]);
+    expect(logos({ logoRightUrl: "R" }, "left")).toEqual(["R"]);
+  });
+
   it("escape whatever a user typed", () => {
     const bill = sampleBill("excavator", { ...LETTERHEAD, businessName: EVIL, terms: EVIL });
     const html = render(billDoc({ ...bill, customerName: EVIL, notes: EVIL } as never), themed("classic"));
@@ -81,6 +91,12 @@ describe("branding rules", () => {
     }
     expect(readBranding({ themeId: "neon" })).toBeNull();
     expect(readBranding(null)).toBeNull();
+  });
+
+  it("a logo on both sides is free, a centred one is not", () => {
+    expect(premiumFeatures(themed("classic", { logoPosition: "both" }))).toEqual([]);
+    expect(effectiveBranding(themed("classic", { logoPosition: "both" }), "free").logoPosition).toBe("both");
+    expect(premiumFeatures(themed("classic", { logoPosition: "center" }))).toEqual(["a centred logo"]);
   });
 
   it("what a free business falls back to is always free, and premium keeps everything", () => {

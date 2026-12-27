@@ -78,14 +78,15 @@ describe("getDashboardSummary", () => {
     expect(cards.totalCustomers).toBe(4);
   });
 
-  it("this-month revenue only counts bills dated this month", async () => {
+  it("this-month Total only counts bills dated this month, and bills are not revenue", async () => {
     const { cards } = await getDashboardSummary(a.businessId);
     const now = new Date();
     const old = daysAgo(40);
     const oldInThisMonth = old.getFullYear() === now.getFullYear() && old.getMonth() === now.getMonth();
     // 40 days ago is never in the current calendar month.
     expect(oldInThisMonth).toBe(false);
-    expect(cards.revenueThisMonth).toBe(110.6);
+    expect(cards.totalAmountInRange).toBe(110.6);
+    expect(cards.revenueThisMonth).toBe(0);
   });
 
   it("returns every money figure as a JSON number with the existing card keys", async () => {
@@ -192,13 +193,10 @@ describe("getOverduePayments", () => {
 });
 
 describe("getMonthlyRevenueTrend / getRecentActivity", () => {
-  it("sums each month exactly and puts this month last", async () => {
+  it("without a range is six months of work, this month last; bills alone make no revenue", async () => {
     const trend = await getMonthlyRevenueTrend(a.businessId);
-    expect(trend).toHaveLength(6);
-    expect(trend[5].revenue).toBe(110.6);
-    // The 40-day-old bill falls in an earlier month of the window.
-    const earlier = trend.slice(0, 5).reduce((acc, m) => acc + Math.round(m.revenue * 100), 0);
-    expect(earlier).toBe(3333);
+    expect(trend.map((m) => m.revenue)).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(trend[5].month).toBe(new Date().toLocaleString("en-IN", { month: "short" }));
   });
 
   it("activity amounts are formatted from the exact values and scoped to the tenant", async () => {
@@ -356,8 +354,9 @@ describe("the date filter reaches every figure", () => {
 
   it("Total and Pending are for the range, and equal the all-time figures over all time", async () => {
     // September: its bill, plus 5 logged hours not billed yet at 1000. The payment was for August's bill.
+    // Revenue is only those 5 hours x 1000.
     expect(await cards("2025-09-01", "2025-09-30")).toMatchObject({
-      revenueThisMonth: 500.5, amountReceivedInRange: 1000, totalAmountInRange: 5500.5, pendingAmountInRange: 5500.5,
+      revenueThisMonth: 5000, amountReceivedInRange: 1000, totalAmountInRange: 5500.5, pendingAmountInRange: 5500.5,
     });
     expect((await cards("2025-09-01", "2025-09-30")).totalAmountDetail).toMatchObject({
       billsCount: 1, billed: 500.5, rental: 0, unbilled: 5000, unbilledHours: 5, paid: 0,
@@ -381,13 +380,67 @@ describe("the date filter reaches every figure", () => {
       expect(d).toMatchObject({ billsCount: 2, billed: 1298, billedBeforeGst: 1100, gst: 198, paid: 180 });
       expect(d.billed + d.rental + d.unbilled).toBe(c.totalAmountInRange);
       expect(c.totalAmountInRange - d.paid).toBe(c.pendingAmountInRange);
-      // Revenue's Detail, and Pending's: what the customers listed owe is the unpaid part of the bills.
-      expect(d.billed + d.rental).toBe(c.revenueThisMonth);
+      // Pending's Detail: what the customers listed owe is the unpaid part of the bills.
+      expect(c.revenueThisMonth).toBe(0); // bills without work
       const owed = await getPaymentCollectionStatus(g.businessId, range("2025-09-01", "2025-09-30"));
       const listed = [...owed.partialCustomers, ...owed.overdueCustomers].reduce((n, x) => n + x.pending, 0);
       expect(listed).toBe(d.billed - d.paid);
       expect(listed + d.rental + d.unbilled).toBe(c.pendingAmountInRange);
     } finally {
+      await cleanupTenant(g.businessId);
+    }
+  });
+
+  it("revenue is hours x set rate + hire - diesel, and billing the work changes nothing", async () => {
+    const g = await createTenant("dash-revenue");
+    try {
+      const { businessId, excavatorId, customerId, siteId, operatorId } = g;
+      await db.site.update({ where: { id: siteId }, data: { bucketRate: 1000, breakerRate: 1500 } });
+      const job = await db.workSession.create({
+        data: {
+          businessId, excavatorId, customerId, siteId, operatorId, startHourMeter: 0, status: "COMPLETED", attachment: "Bucket",
+          startDate: day("2025-09-02"), endDate: day("2025-09-04"), totalHours: 9,
+          dailyLogs: {
+            create: [
+              { date: day("2025-09-02"), hoursWorked: 4, attachment: "Bucket", dieselLiters: 10 },
+              { date: day("2025-09-03"), hoursWorked: 2, attachment: "Breaker", dieselLiters: 5.5 },
+              { date: day("2025-09-04"), hoursWorked: 3, attachment: "Chaining" },
+            ],
+          },
+        },
+      });
+      const september = range("2025-09-01", "2025-09-30");
+      const get = async () => (await getDashboardSummary(businessId, september)).cards;
+      const chart = async () => (await getMonthlyRevenueTrend(businessId, september)).filter((p) => p.revenue).map((p) => p.revenue);
+
+      // No diesel price yet: nothing to subtract, and the screen is told so.
+      expect((await get()).revenueDetail).toMatchObject({ revenue: 7000, hours: 9, unpricedHours: 3, workValue: 7000, diesel: 0, uncostedLitres: 15.5 });
+      await db.business.update({ where: { id: businessId }, data: { dieselPricePerLitre: 90 } });
+      expect((await get()).revenueThisMonth).toBe(5605); // 4 x 1000 + 2 x 1500 - 15.5 x 90
+      expect(await chart()).toEqual([3100, 2505]);
+
+      // Billed at another amount, issued or not: still the same.
+      const bill = await db.bill.create({
+        data: { businessId, customerId, billNumber: "R-1", billType: "NON_GST", billDate: day("2025-09-05"), subtotal: 99, totalAmount: 99, letterhead: {},
+          items: { create: { workSessionId: job.id, excavatorId, siteName: "S", fromDate: day("2025-09-02"), toDate: day("2025-09-03"), hours: 9, ratePerHour: 11, amount: 99 } } },
+      });
+      expect((await get()).revenueThisMonth).toBe(5605);
+      expect((await get()).totalAmountInRange).toBe(99);
+      await db.bill.delete({ where: { id: bill.id } });
+
+      // Recorded purchases replace litres x price, on the card and across the chart.
+      await db.excavatorExpense.create({ data: { businessId, excavatorId, type: "DIESEL", amount: 1200, date: day("2025-09-10") } });
+      expect((await get()).revenueThisMonth).toBe(5800);
+      expect(await chart()).toEqual([4000, 3000, -1200]);
+
+      // On monthly hire the machine earns its rent, not hours x rate.
+      await db.monthlyHire.create({ data: { businessId, excavatorId, rate: 30000, start: day("2025-09-01"), end: day("2025-09-30") } });
+      const hired = (await get()).revenueDetail;
+      expect(hired).toMatchObject({ hours: 0, hireHours: 9, unpricedHours: 0, workValue: 0, diesel: 1200 });
+      expect(hired.rental).toBeGreaterThan(0);
+      expect(hired.revenue).toBe(hired.rental - 1200);
+    } finally {
+      await db.bill.deleteMany({ where: { businessId: g.businessId } });
       await cleanupTenant(g.businessId);
     }
   });
