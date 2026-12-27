@@ -240,7 +240,7 @@ export async function archiveExcavator(
     if (isStale(before.version, opts?.expectedVersion)) return resourceModified("machine");
     if (before.isArchived) return { ok: true, version: before.version } as const;
     if (await tx.monthlyHire.findFirst({ where: { businessId, excavatorId: id, end: null } })) {
-      return fail("CONFLICT", "End Monthly Mode before deleting this machine.");
+      return fail("CONFLICT", "Close Monthly Mode before deleting this machine.");
     }
 
     const after = await tx.excavator.update({

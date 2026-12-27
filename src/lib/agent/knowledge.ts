@@ -316,7 +316,17 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
     body:
       "Each site has a Bucket rate and a Breaker rate per hour. To change them, open the site in Site Analysis and use the rates card with an \"Effective from\" date (it cannot be in the future). " +
       "Unbilled work is valued at the rate in force on the day it was done. Bills already made never change. Chaining and other tools have no rate. " +
-      "Old rate entries cannot be edited; add a new rate to correct one. Site rates are hourly only. For a machine on a fixed monthly rent, use Monthly Mode on the machine's page: set the rent and, if there is one, the hours allowed per month. No reading is asked at the start; the machine's current hour meter is used. When a month is complete, or Monthly Mode is ended, the owner or the operator enters the hour meter; over the limit, the owner is asked whether to charge extra. The rent can be corrected while Monthly Mode is active; the new rent counts from the first day.",
+      "Old rate entries cannot be edited; add a new rate to correct one. Site rates are hourly only. For a machine on a fixed monthly rent, use Monthly Mode on the machine's page.",
+  },
+  {
+    id: "machine.monthly",
+    title: "Monthly Mode: fixed monthly rent for a machine",
+    keywords: ["monthly mode", "monthly rent", "mahina rent", "monthly hire", "resume monthly", "close monthly", "monthly reading", "month end reading"],
+    body:
+      "Open the machine and tap Monthly Mode. Set the rent and, if there is one, the hours allowed per month. It stays on until the owner closes it: tap Close Monthly Mode, check the closing date (today unless changed) and confirm. " +
+      "Closed by mistake? Open it again and tap Resume Monthly Mode; the closing date is filled in and can be changed. " +
+      "When each month from the start date is complete, and on closing, the owner or operator is asked for the hour meter; over the limit, the owner is asked whether to charge extra. The same settings can switch this reading off for that machine. " +
+      "A corrected rent counts from the first day.",
   },
   {
     id: "site.analysis",

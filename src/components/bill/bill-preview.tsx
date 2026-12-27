@@ -6,7 +6,7 @@ import type { BillCustomItem } from "@/lib/custom-items";
 import type { DirectTool } from "@/lib/direct-tools";
 import type { TaxLine } from "@/lib/tax";
 import type { BillLetterhead } from "@/lib/services/bills";
-import { DocFrame } from "./doc-frame";
+import { DocFrame, type WholePage } from "./doc-frame";
 import { SummarySheet } from "./summary-sheet";
 import type { BillTemplate, SummaryRow } from "./summary-rows";
 import { ThemedDoc } from "./themed-doc";
@@ -111,15 +111,19 @@ const box = "border border-black px-1.5 py-1.5 print:py-1";
 const item = "border-x border-black border-t border-t-slate-300 px-1.5 py-1 print:py-0.5";
 
 /** A bill in its chosen look: one of the themes, or the Machine Bill / Daily Summary layout. */
-export function BillPreview({ bill, preview, editLinks }: { bill: BillPreviewData; preview?: boolean; editLinks?: boolean }) {
+export function BillPreview({ bill, preview, editLinks, whole }: { bill: BillPreviewData; preview?: boolean; editLinks?: boolean; whole?: WholePage }) {
   if (bill.branding && bill.branding.themeId !== ORIGINAL_LOOK) {
     return (
-      <DocFrame>
+      <DocFrame whole={whole}>
         <ThemedDoc doc={billDoc(bill)} branding={bill.branding} preview={preview} editLinks={editLinks} />
       </DocFrame>
     );
   }
-  return <MachineBill bill={bill} />;
+  return (
+    <DocFrame whole={whole}>
+      <MachineBill bill={bill} />
+    </DocFrame>
+  );
 }
 
 /** The "Machine Bill". What it says comes from src/lib/bill-layout.ts, shared with Excel. */
@@ -130,11 +134,11 @@ function MachineBill({ bill }: { bill: BillPreviewData }) {
   const daily = bill.template === "DAILY_SUMMARY" && !!bill.summaryRows?.length;
 
   return (
-    <div className="bill-print-area relative overflow-hidden bg-white text-black">
-      <div className="bill-print-body p-4 sm:p-8">
-        {/* Keyboard users can scroll this region on narrow screens (WCAG 2.1.1). */}
-        <div className="w-full overflow-x-auto" tabIndex={0} role="region" aria-label="Bill">
-          <div className="min-w-[600px] border-2 border-black text-[13px]">
+    // One fixed width, the one its PDF is made at (CAPTURE_WIDTH in lib/bill-pdf.ts); DocFrame scales it to the screen.
+    <div className="bill-print-area relative w-[820px] overflow-hidden bg-white text-black print:w-auto">
+      <div className="bill-print-body p-8">
+        <div>
+          <div className="border-2 border-black text-[13px]">
             <div className="flex items-start gap-3 px-3 pt-4 pb-3">
               {lh.logoLeftUrl && (
                 // eslint-disable-next-line @next/next/no-img-element

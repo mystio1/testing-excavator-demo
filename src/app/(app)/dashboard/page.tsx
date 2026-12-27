@@ -115,8 +115,14 @@ export default function DashboardPage() {
       {/* Greeting + date filter */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div className="animate-fade-in-up">
-        <h1 className="bg-gradient-to-r from-primary-text to-[#c2710a] bg-clip-text text-3xl dark:from-primary dark:to-golden font-extrabold tracking-tight text-transparent sm:text-4xl">
-          {greeting()}, {firstName} <span aria-hidden="true">👋</span>
+        <h1 className="text-3xl font-extrabold tracking-tight sm:text-4xl">
+          {/* Only the words carry the gradient: transparent text would turn the emoji into a flat shape. */}
+          <span className="bg-gradient-to-r from-primary-text to-[#c2710a] bg-clip-text text-transparent dark:from-primary dark:to-golden">
+            {greeting()}, {firstName}
+          </span>
+          {/* A no-break space, so the wave never drops to a line of its own. */}
+          {"\u00a0"}
+          <span aria-hidden="true">👋</span>
         </h1>
         <p className="mt-1 text-sm text-muted-foreground sm:text-base">
           Here&rsquo;s what&rsquo;s happening with your excavator business today.

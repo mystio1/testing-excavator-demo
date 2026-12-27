@@ -246,6 +246,9 @@ model MonthlyHire {
   startMeter Float? // hour meter when the hire began; null on hires made before month-end readings
   hourLimit Float? // hours included in each hire month; null = no limit
   extraRate Decimal? @db.Decimal(12, 2) // suggested price of an hour above the limit
+  readingsOffSince DateTime? @db.Date // the owner switched month-end readings off on this day; null = they are asked
+  readingsFrom DateTime? @db.Date // switched on again after months without a reading: months that ended before are not asked
+  readingsFromMeter Float? // the hour meter on readingsFrom, where the next reading continues from
   readings MonthlyReading[]
   @@index([businessId, excavatorId])
 }

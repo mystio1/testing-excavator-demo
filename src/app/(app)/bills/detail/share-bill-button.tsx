@@ -6,6 +6,7 @@ import { Share2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FileSaver } from "@/lib/native/file-saver";
 import { billNodeToPdfBlob, billPdfFilename, blobToBase64, pdfNameSegment, waNumber } from "@/lib/bill-pdf";
+import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/utils/currency";
 
 const PDF_MIME = "application/pdf";
@@ -38,6 +39,7 @@ export function ShareBillButton({
   total,
   pending,
   other,
+  className,
 }: {
   billNumber: string;
   businessName: string;
@@ -46,6 +48,8 @@ export function ShareBillButton({
   pending: number;
   /** Sharing something else than a bill (quotation, receipt, work slip): its name and message. */
   other?: { name: string; text: string };
+  /** Set where it is one of a row of equal buttons: keeps the short label. */
+  className?: string;
 }) {
   const [busy, setBusy] = useState(false);
 
@@ -103,13 +107,14 @@ export function ShareBillButton({
     <Button
       size="lg"
       variant="outline"
-      className="h-11 px-2.5 print-hidden sm:px-3"
+      className={cn("h-11 px-2.5 print-hidden sm:px-3", className)}
+      aria-label={className ? "Share on WhatsApp" : undefined}
       onClick={onShare}
       disabled={busy}
     >
       <Share2 className="size-5" />
-      <span className="hidden sm:inline">{busy ? "Preparing..." : "Share on WhatsApp"}</span>
-      <span className="sm:hidden">{busy ? "..." : "Share"}</span>
+      <span className={className ? "hidden" : "hidden sm:inline"}>{busy ? "Preparing..." : "Share on WhatsApp"}</span>
+      <span className={className ? undefined : "sm:hidden"}>{busy ? "..." : "Share"}</span>
     </Button>
   );
 }

@@ -23,13 +23,13 @@ export function PageHeader({
     // component, but window.print()/the native print bridge is only ever
     // triggered from the bill detail page, so hiding it globally on print
     // has no effect anywhere else.
-    <div className="print-hidden flex animate-fade-in-up flex-col gap-3 px-4 pt-5 pb-4 sm:flex-row sm:items-center sm:justify-between md:px-8 md:pt-8">
-      <div className="flex min-w-0 items-center gap-3">
+    <div className="print-hidden flex animate-fade-in-up flex-col gap-4 px-4 pt-6 pb-4 sm:flex-row sm:items-center sm:justify-between md:px-8 md:pt-8">
+      <div className="flex min-w-0 items-center gap-4">
         {backHref && (
           <Link
             href={backHref}
             aria-label="Back"
-            className="flex size-9 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground transition-colors hover:bg-secondary/80"
+            className="flex size-10 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground transition-colors hover:bg-secondary/80"
           >
             <ArrowLeft className="size-5" aria-hidden="true" />
           </Link>
@@ -38,7 +38,7 @@ export function PageHeader({
             on a phone, action buttons wide enough to matter (e.g. two
             labeled buttons) used to share this row with the title and
             could squeeze it down to a couple of characters + ellipsis. */}
-        <h1 className="min-w-0 flex-1 text-2xl font-extrabold tracking-tight sm:truncate sm:text-[26px]">{title}</h1>
+        <h1 className="min-w-0 flex-1 text-2xl leading-10 font-extrabold tracking-tight sm:truncate sm:text-[26px]">{title}</h1>
       </div>
       {action}
     </div>

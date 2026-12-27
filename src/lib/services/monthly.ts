@@ -1,12 +1,14 @@
 import { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
-import { businessDay, dueMonth, earned } from "@/lib/monthly";
+import { businessDay, dueMonth, earned, monthEndsBetween } from "@/lib/monthly";
 import { dec, round2 } from "@/lib/money";
 import { fail } from "@/lib/api-error";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { lockOwnedExcavator, roundHours } from "./workSessions";
 
+const DAY = 86_400_000;
+const lastReading = { orderBy: { periodEnd: "desc" }, take: 1 } as const;
 const date = z.iso.date().refine(v => v >= "1900-01-01" && v <= businessDay(), "Choose today or an earlier date");
 const optional = z.string().trim().max(200).optional();
 const meter = z.number("Enter the hour meter reading").min(0, "The reading cannot be negative").max(10_000_000, "Check the hour meter reading");
@@ -14,6 +16,8 @@ const terms = {
   startMeter: meter.nullish(),
   hourLimit: z.number().positive("Enter the hour limit").max(744, "A month has at most 744 hours").nullish(),
   extraRate: z.number().positive().max(1e7).multipleOf(0.01).nullish(),
+  /** Whether to ask for the hour meter at the end of every hire month. Left out: no change (a new hire asks). */
+  askReading: z.boolean().optional(),
 };
 const rate = z.number("Enter the monthly rate").positive("Enter the monthly rate").max(1e9).multipleOf(0.01);
 export const monthlySchema = z.discriminatedUnion("mode", [
@@ -21,6 +25,7 @@ export const monthlySchema = z.discriminatedUnion("mode", [
     party: optional, location: optional, contact: optional, ...terms }),
   z.object({ mode: z.literal("update"), hireId: z.string().min(1), rate: rate.optional(), ...terms }),
   z.object({ mode: z.literal("end"), date, hireId: z.string().min(1) }),
+  z.object({ mode: z.literal("resume"), date, hireId: z.string().min(1) }),
 ]);
 
 export async function hiresFor(businessId: string, excavatorId?: string) {
@@ -39,6 +44,12 @@ export function hireTotal(rows: Awaited<ReturnType<typeof hiresFor>>, from: Date
     (x, e) => x + (+e.date >= +from && +e.date <= +to ? Math.round(e.amount * 100) : 0), 0), 0) / 100;
 }
 
+/** The machine's latest hire when it is closed, so it can be resumed; null while one is active. */
+export async function getClosedHire(businessId: string, excavatorId: string) {
+  const last = await db.monthlyHire.findFirst({ where: { businessId, excavatorId }, orderBy: { start: "desc" } });
+  return last?.end ? { ...last, end: last.end, rate: Number(last.rate) } : null;
+}
+
 export async function changeHire(
   businessId: string, excavatorId: string, input: z.infer<typeof monthlySchema>, actor: AuditActor,
 ) {
@@ -48,14 +59,39 @@ export async function changeHire(
     if (!machine) return fail("NOT_FOUND", "Machine not found");
     const where = { businessId, excavatorId };
     if (input.mode === "start") {
-      const { rate, party, location, contact, startMeter, hourLimit, extraRate } = input;
+      const { rate, party, location, contact, startMeter, hourLimit, extraRate, askReading } = input;
       const start = new Date(input.date);
       const overlap = await tx.monthlyHire.findFirst({ where: { ...where, OR: [{ end: null }, { end: { gte: start } }] } });
       if (overlap) return fail("CONFLICT", "Choose a start date after the previous hire ends.");
       const after = await tx.monthlyHire.create({ data: { ...where, rate, party, location, contact, start,
         // Not asked for: the machine's meter as it stands now. The owner can correct it with the first reading.
-        startMeter: startMeter ?? machine.currentHourMeter, hourLimit: hourLimit ?? null, extraRate: hourLimit ? extraRate ?? null : null } });
+        startMeter: startMeter ?? machine.currentHourMeter, hourLimit: hourLimit ?? null, extraRate: hourLimit ? extraRate ?? null : null,
+        readingsOffSince: askReading === false ? start : null } });
       await recordAudit(tx, { businessId, actor, action: "monthlyHire.start", entityType: "MonthlyHire", entityId: after.id, after });
+      return { ok: true };
+    }
+    if (input.mode === "resume") {
+      const closed = await tx.monthlyHire.findFirst({ where, orderBy: { start: "desc" } });
+      if (!closed?.end || closed.id !== input.hireId) {
+        return fail("CONFLICT", "This monthly hire cannot be resumed any more. Reload and try again.");
+      }
+      const from = new Date(input.date);
+      if (+from < +closed.end) return fail("CONFLICT", "Choose the day it was closed, or a later day.");
+      const last = await tx.monthlyReading.findFirst({ where: { hireId: closed.id }, orderBy: lastReading.orderBy });
+      if (+from > +closed.end + DAY) {
+        // Days are left out, and a hire has no gaps: the same terms go on as a new hire from that day.
+        const after = await tx.monthlyHire.create({ data: { ...closed, id: undefined, start: from, end: null, readingsFrom: null, readingsFromMeter: null,
+          startMeter: Math.max(machine.currentHourMeter, last?.endMeter ?? 0), readingsOffSince: closed.readingsOffSince && from } });
+        await recordAudit(tx, { businessId, actor, action: "monthlyHire.resume", entityType: "MonthlyHire", entityId: after.id, before: closed, after });
+        return { ok: true };
+      }
+      // The closing reading of an unfinished month: that month goes on, so it is asked for at its real end.
+      if (last && +last.periodEnd === +closed.end && !monthEndsBetween(closed.start, closed.end, closed.end)) {
+        await tx.monthlyReading.delete({ where: { id: last.id } });
+        await recordAudit(tx, { businessId, actor, action: "monthlyReading.delete", entityType: "MonthlyReading", entityId: last.id, before: last });
+      }
+      const after = await tx.monthlyHire.update({ where: { id: closed.id }, data: { end: null } });
+      await recordAudit(tx, { businessId, actor, action: "monthlyHire.resume", entityType: "MonthlyHire", entityId: closed.id, before: closed, after });
       return { ok: true };
     }
     const before = await tx.monthlyHire.findFirst({
@@ -80,6 +116,16 @@ export async function changeHire(
       // The hire has one rate, so a corrected one counts from its first day.
       if (input.rate !== undefined) data.rate = input.rate;
       if (!last && input.startMeter !== undefined) data.startMeter = input.startMeter;
+      const today = new Date(businessDay());
+      if (input.askReading === false && !before.readingsOffSince) data.readingsOffSince = today;
+      if (input.askReading && before.readingsOffSince) {
+        data.readingsOffSince = null;
+        // Months went by without a reading, and nobody can know them now: go on from today's meter.
+        if (monthEndsBetween(before.start, before.readingsOffSince, new Date(+today - DAY))) {
+          data.readingsFrom = today;
+          data.readingsFromMeter = Math.max(machine.currentHourMeter, last?.endMeter ?? 0);
+        }
+      }
     }
     const after = await tx.monthlyHire.update({ where: { id: before.id }, data });
     await recordAudit(tx, { businessId, actor, action: `monthlyHire.${input.mode}`, entityType: "MonthlyHire", entityId: before.id, before, after });
@@ -91,17 +137,20 @@ export async function changeHire(
 // Month-end hour-meter readings
 // ---------------------------------------------------------------------------
 
-const lastReading = { orderBy: { periodEnd: "desc" }, take: 1 } as const;
 const day = (d: Date) => d.toISOString().slice(0, 10);
 type HireWithLast = Prisma.MonthlyHireGetPayload<{ include: { readings: true } }> & { excavator: { currentHourMeter: number } };
 
 /** The reading one hire is waiting for, with the reading it continues from: last month's, else the
- * opening one, else (a hire from before those were asked) the machine's last known hour meter. */
+ * opening one, else (a hire from before those were asked) the machine's last known hour meter. Null while
+ * the owner has readings switched off, also when the hire is closed. */
 function dueReading(hire: HireWithLast) {
+  if (hire.readingsOffSince) return null;
   const last = hire.readings[0] ?? null;
+  // Switched on again after a break: what came before says nothing about the month that is asked for.
+  const restart = hire.readingsFrom && !(last && +last.periodEnd >= +hire.readingsFrom) ? hire.readingsFromMeter : null;
   const month = dueMonth(hire, last?.periodEnd ?? null);
   return month && { hireId: hire.id, periodStart: day(month.start), periodEnd: day(month.end),
-    previousMeter: last ? last.endMeter : hire.startMeter ?? hire.excavator.currentHourMeter };
+    previousMeter: restart ?? (last ? last.endMeter : hire.startMeter ?? hire.excavator.currentHourMeter) };
 }
 
 export type DueReading = NonNullable<ReturnType<typeof dueReading>>;
@@ -203,6 +252,7 @@ export async function recordReading(
       include: { readings: lastReading, excavator: { select: { currentHourMeter: true } } },
     });
     if (!hire) return fail("NOT_FOUND", "Monthly hire not found");
+    if (hire.readingsOffSince) return fail("CONFLICT", "Month-end readings are turned off for this machine.");
     const due = dueReading(hire);
     if (!due || due.periodStart !== input.periodStart) {
       return fail("CONFLICT", "This month's reading is already entered.");

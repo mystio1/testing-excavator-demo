@@ -4,7 +4,20 @@ import { Capacitor } from "@capacitor/core";
 import { MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-export function WhatsAppButton({ mobile, name, pending }: { mobile: string; name: string; pending: number }) {
+export function WhatsAppButton({
+  mobile,
+  name,
+  pending,
+  label,
+  className,
+}: {
+  mobile: string;
+  name: string;
+  pending: number;
+  /** A normal button with this word on it, instead of only the icon. */
+  label?: string;
+  className?: string;
+}) {
   const digits = mobile.replace(/\D/g, "");
   const phone = digits.length === 10 ? `91${digits}` : digits;
   const message =
@@ -33,6 +46,15 @@ export function WhatsAppButton({ mobile, name, pending }: { mobile: string; name
       // outside the bundled Android build.
       window.open(waUrl, "_blank", "noopener,noreferrer");
     }
+  }
+
+  if (label) {
+    return (
+      <Button type="button" variant="outline" className={className} aria-label={`${label} on WhatsApp`} onClick={openWhatsApp}>
+        <MessageCircle aria-hidden />
+        {label}
+      </Button>
+    );
   }
 
   return (

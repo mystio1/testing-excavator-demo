@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { db } from "@/lib/db";
 import { businessDay, dueMonth } from "@/lib/monthly";
 import {
-  changeHire, decideExtra, getDueReading, getMonthlyAlerts, getMonthlyReadings, hiresFor, hireTotal, monthlySchema,
+  changeHire, decideExtra, getClosedHire, getDueReading, getMonthlyAlerts, getMonthlyReadings, hiresFor, hireTotal, monthlySchema,
   recordReading, removeReading,
 } from "@/lib/services/monthly";
 import { POST as operatorPOST } from "@/app/api/operator/monthly-reading/route";
@@ -182,6 +182,96 @@ describe("month-end readings", () => {
     ok(await changeHire(t.businessId, id, { mode: "update", hireId: hire.id, startMeter: 900, hourLimit: 50, extraRate: null }, t.actor));
     expect(ok(await enter(id, 1000)).extraHours).toBe(50);
     expect(failed(await changeHire(t.businessId, id, { mode: "end", hireId: hire.id, date: iso(start) }, t.actor)).code).toBe("CONFLICT");
+  });
+
+  const ago = (days: number) => iso(new Date(Date.parse(businessDay()) - days * 86_400_000));
+  const active = (id: string) => db.monthlyHire.findFirstOrThrow({ where: { excavatorId: id, end: null } });
+  const change = (id: string, input: Record<string, unknown>) => changeHire(t.businessId, id, monthlySchema.parse(input), t.actor);
+  const close = async (id: string, date = businessDay()) => {
+    const hire = await active(id);
+    ok(await change(id, { mode: "end", hireId: hire.id, date }));
+    return hire.id;
+  };
+
+  it("stays on month after month until the owner closes it", async () => {
+    const id = await hired({ hourLimit: 100 });
+    ok(await enter(id, 1150));
+    ok(await enter(id, 1300));
+    expect((await active(id)).end).toBeNull();
+    expect(await getClosedHire(t.businessId, id)).toBeNull();
+    const hireId = await close(id);
+    expect(await getClosedHire(t.businessId, id)).toMatchObject({ id: hireId, end: D(businessDay()), rate: 90000 });
+  });
+
+  it("asks nobody while the owner has the monthly reading switched off, also after closing", async () => {
+    const id = await hired();
+    const due = (await getDueReading(t.businessId, id))!;
+    const alert = async () => (await getMonthlyAlerts(t.businessId)).some((a) => a.href.endsWith(id));
+    expect(await alert()).toBe(true);
+    ok(await change(id, { mode: "update", hireId: due.hireId, askReading: false }));
+    expect(await getDueReading(t.businessId, id)).toBeNull();
+    expect(await alert()).toBe(false);
+    expect(failed(await recordReading(t.businessId, id, { hireId: due.hireId, periodStart: due.periodStart, endMeter: 1100 }, t.actor)).error).toContain("turned off");
+    ok(await change(id, { mode: "update", hireId: due.hireId, hourLimit: 100 })); // an older app says nothing about it
+    expect((await active(id)).readingsOffSince).not.toBeNull();
+    // Switched on again the same day: no month was missed, so nothing is lost.
+    ok(await change(id, { mode: "update", hireId: due.hireId, askReading: true }));
+    expect(await getDueReading(t.businessId, id)).toEqual(due);
+    ok(await change(id, { mode: "update", hireId: due.hireId, askReading: false }));
+    await close(id);
+    expect(await getDueReading(t.businessId, id)).toBeNull();
+  });
+
+  it("does not ask for the months that passed while the reading was off, and goes on from the meter of that day", async () => {
+    const id = await hired({ askReading: false });
+    const hire = await active(id);
+    expect(hire.readingsOffSince).toEqual(start);
+    await db.excavator.update({ where: { id }, data: { currentHourMeter: 1500 } });
+    ok(await change(id, { mode: "update", hireId: hire.id, askReading: true }));
+    await db.excavator.update({ where: { id }, data: { currentHourMeter: 1510 } });
+    expect(await getDueReading(t.businessId, id)).toBeNull();
+    await close(id);
+    expect(await getDueReading(t.businessId, id)).toMatchObject({ periodEnd: businessDay(), previousMeter: 1500 });
+  });
+
+  it("resumes from the day it was closed as if it never was, and takes back the closing reading of the unfinished month", async () => {
+    const id = await hired({ date: ago(10), hourLimit: 100 });
+    const rent = await revenue(id);
+    const hireId = await close(id, ago(3));
+    ok(await enter(id, 1040));
+    expect(await revenue(id)).toBeLessThan(rent);
+    ok(await change(id, { mode: "resume", hireId, date: ago(3) }));
+    expect(await active(id)).toMatchObject({ id: hireId, hourLimit: 100, startMeter: 1000 });
+    expect(await revenue(id)).toBe(rent);
+    expect(await getMonthlyReadings(t.businessId, id)).toEqual({ due: null, readings: [] });
+    expect((await auditRows(t.businessId, "MonthlyHire", hireId)).map((r) => r.action)).toContain("monthlyHire.resume");
+    expect(failed(await change(id, { mode: "resume", hireId, date: ago(3) })).code).toBe("CONFLICT"); // already on
+  });
+
+  it("keeps the reading of a finished month when the hire closed on that month's last day is resumed", async () => {
+    const id = await hired();
+    const { periodEnd } = (await getDueReading(t.businessId, id))!;
+    const hireId = await close(id, periodEnd);
+    ok(await enter(id, 1100));
+    ok(await change(id, { mode: "resume", hireId, date: periodEnd }));
+    expect((await getMonthlyReadings(t.businessId, id)).readings).toHaveLength(1);
+    expect(await getDueReading(t.businessId, id)).toMatchObject({ previousMeter: 1100 });
+  });
+
+  it("leaves out the days in between when it is resumed from a later day", async () => {
+    const id = await hired({ date: ago(10), hourLimit: 100, extraRate: 500, party: "Shree", askReading: false });
+    const hireId = await close(id, ago(5));
+    expect(failed(await change(id, { mode: "resume", hireId, date: ago(6) })).code).toBe("CONFLICT");
+    ok(await change(id, { mode: "resume", hireId, date: ago(2) }));
+    const next = await active(id);
+    expect(next.id).not.toBe(hireId);
+    expect(next).toMatchObject({ start: D(ago(2)), hourLimit: 100, party: "Shree", readingsOffSince: D(ago(2)) });
+    expect([Number(next.rate), Number(next.extraRate)]).toEqual([90000, 500]);
+    const hires = await hiresFor(t.businessId, id);
+    expect(hireTotal(hires, D(ago(4)), D(ago(3)))).toBe(0);
+    expect(hireTotal(hires, D(ago(2)), D(ago(2)))).toBeGreaterThan(0);
+    await close(id);
+    expect(failed(await change(id, { mode: "resume", hireId, date: ago(1) })).code).toBe("CONFLICT"); // not the latest one
   });
 
   it("asks the assigned operator, without showing limits or money, and only for their machine", async () => {

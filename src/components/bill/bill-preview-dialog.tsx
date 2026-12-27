@@ -61,7 +61,7 @@ export function BillPreviewDialog({
 
         <div className="overflow-x-auto rounded-lg border">
           {data ? (
-            <div className={data.branding ? undefined : "min-w-[640px]"}>
+            <div>
               <BillPreview
                 bill={{
                   ...bill,

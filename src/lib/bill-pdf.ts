@@ -38,6 +38,15 @@ export async function nodeToPdfBlob(node: HTMLElement): Promise<Blob> {
     onclone: (_doc, copy) => {
       copy.style.width = `${CAPTURE_WIDTH}px`;
       copy.style.maxWidth = "none";
+      // The document at its own size, not as scaled to the screen (DocFrame).
+      copy.querySelectorAll("[data-screen-only]").forEach((el) => el.remove());
+      copy.querySelectorAll<HTMLElement>("[data-doc-scale]").forEach((el) => {
+        el.style.transform = "none";
+        el.style.width = `${CAPTURE_WIDTH}px`;
+        el.style.height = "auto";
+        el.style.borderRadius = "0";
+        el.style.boxShadow = "none";
+      });
     },
   });
 

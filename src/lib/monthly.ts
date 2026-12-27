@@ -28,18 +28,30 @@ function addMonths(start: Date, n: number) {
 }
 
 export type HireMonth = { start: Date; end: Date };
+
+/** Whether a whole hire month's last day lies in from..to (both included). */
+export function monthEndsBetween(hireStart: Date, from: Date, to: Date) {
+  for (let k = 1; ; k++) {
+    const end = +addMonths(hireStart, k) - DAY;
+    if (end > +to) return false;
+    if (end >= +from) return true;
+  }
+}
+
 /**
  * The oldest finished hire month that still needs its hour-meter reading, or null.
  * Hire months run from the start date (10 Jan - 9 Feb); a month is due the day after it ends, and
  * the last one as soon as the hire is ended. A hire from before readings existed has no opening
  * meter, so only its latest finished month is asked for: nobody can know the older readings.
+ * Months that ended before `readingsFrom` passed while the owner had readings switched off.
  */
 export function dueMonth(
-  hire: { start: Date; end: Date | null; startMeter: number | null },
+  hire: { start: Date; end: Date | null; startMeter: number | null; readingsFrom?: Date | null },
   lastReadingEnd: Date | null,
   today = businessDay(),
 ): HireMonth | null {
-  if (!lastReadingEnd && hire.startMeter === null && hire.end) return null;
+  const known = !!lastReadingEnd || hire.startMeter !== null || !!hire.readingsFrom;
+  if (!known && hire.end) return null;
   const now = Date.parse(today);
   let latest: HireMonth | null = null;
   for (let k = 0; ; k++) {
@@ -48,9 +60,9 @@ export function dueMonth(
     const closing = !!hire.end && +end >= +hire.end;
     if (closing) end = hire.end!;
     if (+start > +end || !(closing ? +end <= now : +end < now)) return latest;
-    if (!lastReadingEnd || +start > +lastReadingEnd) {
+    if ((!lastReadingEnd || +start > +lastReadingEnd) && !(hire.readingsFrom && +end < +hire.readingsFrom)) {
       latest = { start, end };
-      if (lastReadingEnd || hire.startMeter !== null) return latest;
+      if (known) return latest;
     }
     if (closing) return latest;
   }

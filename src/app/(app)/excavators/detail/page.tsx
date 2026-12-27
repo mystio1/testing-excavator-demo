@@ -1,6 +1,6 @@
 "use client";
 
-import { MonthlyMode, type ActiveHire } from "./monthly-mode";
+import { MonthlyMode, type ActiveHire, type ClosedHire } from "./monthly-mode";
 import { MonthlyReadings, type MonthlyReadingsData } from "./monthly-readings";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -25,7 +25,7 @@ import { DeleteExcavatorButton } from "./delete-excavator-button";
 import Loading from "../../loading";
 
 type ExcavatorDetail = Plain<NonNullable<Awaited<ReturnType<typeof getExcavatorDetail>>>>;
-type DetailData = { monthly: MonthlyReadingsData; hire: ActiveHire | null; detail: ExcavatorDetail; siteOptions: Plain<Awaited<ReturnType<typeof listSiteOptions>>> };
+type DetailData = { monthly: MonthlyReadingsData; hire: ActiveHire | null; closedHire?: ClosedHire | null; detail: ExcavatorDetail; siteOptions: Plain<Awaited<ReturnType<typeof listSiteOptions>>> };
 
 export default function ExcavatorDetailPage() {
   const searchParams = useSearchParams();
@@ -45,7 +45,7 @@ export default function ExcavatorDetailPage() {
         backHref="/excavators"
         action={
           <div className="flex flex-wrap gap-2">
-            <MonthlyMode id={id} hire={data.hire} />
+            <MonthlyMode id={id} hire={data.hire} closed={data.closedHire} />
             <Button
               size="lg"
               className="h-11"

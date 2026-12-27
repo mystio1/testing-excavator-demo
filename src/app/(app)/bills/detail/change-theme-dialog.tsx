@@ -15,13 +15,13 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 /** Changes only how a bill looks: never its number, customer, items, tax or total. */
-export function ChangeThemeButton({ billId, version, bill }: { billId: string; version: number; bill: BillPreviewData }) {
+export function ChangeThemeButton({ billId, version, bill, className }: { billId: string; version: number; bill: BillPreviewData; className: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button type="button" variant="outline" size="lg" className="h-11" onClick={() => setOpen(true)}>
-        <Palette aria-hidden className="size-4" />
-        Change theme
+      <Button type="button" variant="outline" className={className} aria-label="Change theme" onClick={() => setOpen(true)}>
+        <Palette aria-hidden />
+        Theme
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-h-[92vh] sm:max-w-3xl">

@@ -4,7 +4,7 @@ import { FileSpreadsheet } from "lucide-react";
 import { useExcelDownload } from "@/lib/native/use-excel-download";
 import { Button } from "@/components/ui/button";
 
-export function DownloadExcelButton({ billId }: { billId: string }) {
+export function DownloadExcelButton({ billId, className }: { billId: string; className: string }) {
   const { href, isNative, pending, downloadNative } = useExcelDownload(`/api/bills/${billId}/export`, `bill-${billId}.xlsx`);
 
   if (isNative) {
@@ -13,11 +13,10 @@ export function DownloadExcelButton({ billId }: { billId: string }) {
         type="button"
         onClick={downloadNative}
         disabled={pending}
-        size="lg"
-        variant="secondary"
-        className="h-11 px-2.5 print-hidden text-amber-800 sm:px-3 dark:text-secondary-foreground"
+        variant="outline"
+        className={className}
       >
-        <FileSpreadsheet className="size-5" />
+        <FileSpreadsheet aria-hidden />
         Excel
       </Button>
     );
@@ -27,11 +26,10 @@ export function DownloadExcelButton({ billId }: { billId: string }) {
     <Button
       render={<a href={href} download />}
       nativeButton={false}
-      size="lg"
-      variant="secondary"
-      className="h-11 px-2.5 print-hidden text-amber-800 sm:px-3 dark:text-secondary-foreground"
+      variant="outline"
+      className={className}
     >
-      <FileSpreadsheet className="size-5" />
+      <FileSpreadsheet aria-hidden />
       Excel
     </Button>
   );

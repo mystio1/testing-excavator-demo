@@ -165,18 +165,18 @@ function MarkPaidForm({ billId, pending, onDone }: { billId: string; pending: nu
 
 export function PaymentSection({ billId, pending, payments }: { billId: string; pending: number; payments: Payment[] }) {
   return (
-    <Card>
-      <CardContent className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-base font-semibold">Payments</h2>
+    <Card className="border-0 ring-1 ring-border/70 ring-inset">
+      <CardContent className="flex flex-col gap-4">
+        <div className="flex min-h-12 items-center justify-between gap-2">
+          <h2 className="text-base leading-6 font-semibold">Payments</h2>
           {pending > 0.01 && (
-            <MarkPaidButton billId={billId} pending={pending} variant="outline" className="h-11 px-3">
+            <MarkPaidButton billId={billId} pending={pending} variant="outline" className="h-12 gap-2 px-4">
               <Plus aria-hidden className="size-4" />
               Add Payment
             </MarkPaidButton>
           )}
         </div>
-        {payments.length === 0 && <p className="text-sm text-muted-foreground">No payments recorded yet.</p>}
+        {payments.length === 0 && <p className="text-sm leading-6 text-muted-foreground">No payments recorded yet.</p>}
         {payments.map((p) => (
           <PaymentRow key={p.id} billId={billId} payment={p} />
         ))}

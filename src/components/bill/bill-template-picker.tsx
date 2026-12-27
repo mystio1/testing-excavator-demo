@@ -25,7 +25,7 @@ export function BillTemplatePicker({ className }: { className?: string }) {
 
   return (
     <div className={cn("print-hidden flex flex-col gap-2 rounded-xl border bg-card p-3", className)}>
-      <div className="flex items-center gap-2 text-sm font-semibold">
+      <div className="flex items-center gap-2 text-sm leading-6 font-semibold">
         <LayoutTemplate className="size-4 text-primary-text" />
         Bill Template
       </div>
@@ -39,7 +39,7 @@ export function BillTemplatePicker({ className }: { className?: string }) {
             disabled={pending || !data}
             onClick={() => current !== t && void run(t)}
             className={cn(
-              "min-h-10 rounded-md px-2 text-sm font-semibold transition-colors",
+              "min-h-10 rounded-md px-1 text-sm font-semibold whitespace-nowrap transition-colors",
               current === t ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -47,7 +47,7 @@ export function BillTemplatePicker({ className }: { className?: string }) {
           </button>
         ))}
       </div>
-      <p className="text-xs text-muted-foreground">{HINT[current]} Used when viewing, printing and sharing bills.</p>
+      <p className="text-xs leading-4 text-muted-foreground">{HINT[current]} Used when viewing, printing and sharing bills.</p>
       {error && <p role="alert" className="text-xs font-medium text-destructive">{error}</p>}
     </div>
   );
