@@ -262,13 +262,14 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
   {
     id: "service.add",
     title: "Recording a service or repair",
-    keywords: ["service", "add service", "servicing", "repair", "maintenance", "oil change", "parts", "service entry", "service kiya"],
+    keywords: ["service", "add service", "servicing", "repair", "maintenance", "oil change", "parts", "last serviced", "service entry", "service kiya"],
     body:
       "To record a service:\n" +
       "1. Open the machine, go to the Service tab and tap Add Service.\n" +
       "2. Enter the date and the hour meter at service.\n" +
       "3. Tick each part worked on, with what was done (serviced, replaced, repaired, and so on), its cost and its brand.\n" +
       "Parts not done last time are pre-ticked. Use Add New Component if a part is missing from the list. " +
+      "To see when a part was last serviced, tap Search Part Service there; filter by part type, work done or dates. " +
       "To correct a service later, open the Service or Replacement tab under the machine's Service tab and tap Edit. A service record cannot be deleted. Recording a service does not mark the machine unavailable.",
   },
   {

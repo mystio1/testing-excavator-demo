@@ -255,4 +255,28 @@ test("a finished site can still be picked, and a service and a replacement can b
   await expect(page.getByRole("dialog")).toBeHidden();
   await page.getByText("General Maintenance / Part Replacement").last().click();
   await expect(page.getByText("Done at yard")).toBeVisible();
+
+  // A later service that skips the belt must not hide when it was last replaced.
+  await call(page, `/api/excavators/${yard.machineId}/service-records`, "POST", {
+    serviceDate: "2026-11-05", hourMeterAtService: 1300,
+    items: [{ serviceItemId: items[0], action: "Changed", cost: 0 }, { serviceItemId: items[1], action: "Not Done", cost: 0 }],
+  });
+  await page.goto(`/excavators/detail?id=${yard.machineId}`);
+  await page.getByRole("tab", { name: "Service", exact: true }).click();
+  await expect(page.getByRole("link", { name: "E2E Belt" })).toContainText("Replaced · 5 Oct 2026");
+  await page.getByRole("button", { name: "Search Part Service" }).click();
+  const search = page.getByRole("search", { name: "Search part service" });
+  await search.getByLabel("Part name or brand").fill("e2e");
+  await expect(search.getByRole("listitem")).toHaveCount(2);
+  await expect(search.getByRole("listitem").first()).toContainText("Changed on 5 Nov 2026 at 1,300 hrs");
+  await search.getByLabel("Part name or brand").fill("bosch");
+  await expect(search.getByRole("listitem")).toHaveCount(1);
+  await expect(search.getByRole("listitem")).toContainText("Replaced on 5 Oct 2026 at 1,200 hrs");
+  await expect(search.getByRole("listitem")).toContainText("100 hrs run since then");
+  await search.getByRole("button", { name: "Clear" }).click();
+  await search.getByLabel("Work Done").selectOption("Serviced");
+  await expect(search.getByRole("listitem")).toContainText("E2E Oil");
+  await search.getByLabel("From Date").fill("2026-11-01");
+  await expect(search.getByRole("status")).toHaveText("No part matches this search.");
+  await fitsScreen(page);
 });

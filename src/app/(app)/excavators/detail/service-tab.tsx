@@ -11,6 +11,7 @@ import type {
 } from "@/lib/services/serviceRecords";
 import { swrFetcher } from "@/lib/api-client";
 import type { Plain } from "@/lib/plain";
+import { NO_FILTER, searchParts } from "@/lib/service-search";
 import { formatDate } from "@/lib/utils/dates";
 import { formatHours } from "@/lib/utils/hours";
 import { formatCurrency } from "@/lib/utils/currency";
@@ -19,6 +20,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { BasicServiceDialog } from "./basic-service-dialog";
 import { AddServiceDialog } from "./add-service-dialog";
 import { EditServiceDialog } from "./edit-service-dialog";
+import { PartSearch } from "./part-search";
 
 type ServiceStatus = {
   interval: number;
@@ -56,6 +58,7 @@ export function ServiceTab({
   const { catalogGroups, previousSummary, history, replacements } = data;
   const flatCatalog = catalogGroups.flatMap((g) => g.components.map((c) => ({ id: c.id, name: c.name, category: c.category })));
   const edit = { excavatorId, currentHourMeter, catalog: flatCatalog };
+  const lastServices = new Map(searchParts(history, flatCatalog, NO_FILTER).map((p) => [p.id, p.last]));
 
   return (
     <div className="flex flex-col gap-4">
@@ -123,6 +126,8 @@ export function ServiceTab({
           </CardContent>
         </Card>
       )}
+
+      <PartSearch history={history} catalog={flatCatalog} currentHourMeter={currentHourMeter} />
 
       <Tabs defaultValue="service" className="gap-3">
         <TabsList className="h-11! w-full">
@@ -208,15 +213,15 @@ export function ServiceTab({
                 <p className="text-sm font-semibold text-muted-foreground">{group.category}</p>
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                   {group.components.map((c) => {
-                    const lastItem = previousSummary.items.find((i) => i.serviceItemId === c.id);
+                    const last = lastServices.get(c.id);
                     return (
                       <Link
                         key={c.id}
                         href={`/excavators/detail/component?id=${excavatorId}&componentId=${c.id}`}
-                        className="flex items-center justify-between rounded-md px-2 py-1.5 text-sm hover:bg-muted"
+                        className="flex items-center justify-between gap-3 rounded-md px-2 py-1.5 text-sm hover:bg-muted"
                       >
                         <span className="font-medium">{c.name}</span>
-                        <span className="text-muted-foreground">{lastItem ? lastItem.action : "Never serviced"}</span>
+                        <span className="text-right text-muted-foreground">{last ? `${last.action} · ${formatDate(last.date)}` : "Never serviced"}</span>
                       </Link>
                     );
                   })}
