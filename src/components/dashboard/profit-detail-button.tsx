@@ -4,6 +4,7 @@ import Link from "next/link";
 import { AlertTriangle, Calculator } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { UnpricedWork } from "@/components/dashboard/unpriced-work";
 import { formatCurrency } from "@/lib/utils/currency";
 import { formatHours } from "@/lib/utils/hours";
 import type { getProfitOverview } from "@/lib/services/dashboard";
@@ -34,12 +35,7 @@ export function ProfitDetailButton({ profit, periodLabel }: { profit: Profit; pe
           <Sub label="monthly hire" value={r.rental} />
           <Sub label="already billed (bill amounts)" value={r.workBilled} />
           <Sub label="not billed yet (hours × site rate)" value={r.workUnbilled} />
-          {r.unpricedHours > 0 && (
-            <Warn>
-              {formatHours(r.unpricedHours)} worked at sites with no rate set — counted as ₹0. Set the site rate in Site
-              Analysis.
-            </Warn>
-          )}
+          <UnpricedWork hours={r.unpricedHours} entries={r.unpricedWork} />
           {r.otherBillLines !== 0 && <Line label="Summary / Direct bill lines" value={r.otherBillLines} />}
           {r.charges !== 0 && <Line label="Bill charges (transport, fuel, extra − discount)" value={r.charges} />}
           <Total label="Total revenue" value={profit.revenue} tone="text-primary-text" />

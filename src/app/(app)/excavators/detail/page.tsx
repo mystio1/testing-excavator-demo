@@ -1,6 +1,7 @@
 "use client";
 
 import { MonthlyMode, type ActiveHire, type ClosedHire } from "./monthly-mode";
+import { MonthlyHistory, type HirePeriod } from "./monthly-history";
 import { MonthlyReadings, type MonthlyReadingsData } from "./monthly-readings";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -25,7 +26,7 @@ import { DeleteExcavatorButton } from "./delete-excavator-button";
 import Loading from "../../loading";
 
 type ExcavatorDetail = Plain<NonNullable<Awaited<ReturnType<typeof getExcavatorDetail>>>>;
-type DetailData = { monthly: MonthlyReadingsData; hire: ActiveHire | null; closedHire?: ClosedHire | null; detail: ExcavatorDetail; siteOptions: Plain<Awaited<ReturnType<typeof listSiteOptions>>> };
+type DetailData = { monthly: MonthlyReadingsData; hire: ActiveHire | null; closedHire?: ClosedHire | null; hireHistory?: HirePeriod[]; detail: ExcavatorDetail; siteOptions: Plain<Awaited<ReturnType<typeof listSiteOptions>>> };
 
 export default function ExcavatorDetailPage() {
   const searchParams = useSearchParams();
@@ -126,7 +127,8 @@ export default function ExcavatorDetailPage() {
             />
           </TabsContent>
 
-          <TabsContent value="history" className="pt-4">
+          <TabsContent value="history" className="flex flex-col gap-4 pt-4">
+            <MonthlyHistory excavatorId={excavator.id} periods={data.hireHistory ?? []} />
             <WorkHistoryTab excavatorId={excavator.id} />
           </TabsContent>
 

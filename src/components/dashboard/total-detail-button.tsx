@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Line, Note, Section, Sub, Total, Warn } from "@/components/dashboard/profit-detail-button";
+import { UnpricedWork } from "@/components/dashboard/unpriced-work";
 import { formatCurrency } from "@/lib/utils/currency";
 import { formatHours } from "@/lib/utils/hours";
 import type { getDashboardSummary, PaymentCollectionCustomer } from "@/lib/services/dashboard";
@@ -54,12 +55,7 @@ function UnbilledLines({ detail: d }: { detail: Detail }) {
   return (
     <>
       <Line label={`Work not billed yet (${formatHours(d.unbilledHours)})`} value={d.unbilled} />
-      {d.unpricedHours > 0 && (
-        <Warn>
-          {formatHours(d.unpricedHours)} worked at sites with no rate set — counted as ₹0. Set the site rate in Site
-          Analysis.
-        </Warn>
-      )}
+      <UnpricedWork hours={d.unpricedHours} entries={d.unpricedWork} />
     </>
   );
 }
@@ -107,15 +103,18 @@ export function RevenueDetailButton({ name, detail: d, periodLabel }: { name: st
           <Sub key={m.id} label={`${m.name}: ${formatHours(m.hours)}`} value={m.value} />
         ))}
         <Line label={`All machines (${formatHours(d.hours)})`} value={d.workValue} />
-        {d.unpricedHours > 0 && (
-          <Warn>
-            {formatHours(d.unpricedHours)} worked with no rate set — counted as ₹0. Set the site rate in Site Analysis.
-          </Warn>
-        )}
-        {(d.rental !== 0 || d.hireHours > 0) && (
-          <Line label={d.hireHours > 0 ? `Monthly hire (${formatHours(d.hireHours)})` : "Monthly hire"} value={d.rental} />
-        )}
+        <UnpricedWork hours={d.unpricedHours} entries={d.unpricedWork} />
       </Section>
+
+      {(d.rental !== 0 || d.hireHours > 0) && (
+        <Section title="Monthly Mode (rent for these dates)">
+          {d.hires.map((h) => (
+            <Sub key={h.id} label={h.name} value={h.rent} />
+          ))}
+          <Line label={d.hireHours > 0 ? `Monthly rent (${formatHours(d.hireHours)} worked)` : "Monthly rent"} value={d.rental} />
+          <Total label="Total earned (work + monthly rent)" value={d.earned} tone="text-primary-text" />
+        </Section>
+      )}
 
       <Section title="Diesel">
         {d.machines.filter((m) => m.litres > 0 || m.diesel > 0).map((m) => (

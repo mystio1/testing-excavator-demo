@@ -26,6 +26,8 @@ export const monthlySchema = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("update"), hireId: z.string().min(1), rate: rate.optional(), ...terms }),
   z.object({ mode: z.literal("end"), date, hireId: z.string().min(1) }),
   z.object({ mode: z.literal("resume"), date, hireId: z.string().min(1) }),
+  /** Corrects one period, running or closed. `end` is only for a closed one. */
+  z.object({ mode: z.literal("edit"), hireId: z.string().min(1), start: date, end: date.optional(), rate }),
 ]);
 
 export async function hiresFor(businessId: string, excavatorId?: string) {
@@ -48,6 +50,21 @@ export function hireTotal(rows: Awaited<ReturnType<typeof hiresFor>>, from: Date
 export async function getClosedHire(businessId: string, excavatorId: string) {
   const last = await db.monthlyHire.findFirst({ where: { businessId, excavatorId }, orderBy: { start: "desc" } });
   return last?.end ? { ...last, end: last.end, rate: Number(last.rate) } : null;
+}
+
+/** Every period the machine was on monthly hire, newest first, with the rent each has earned. */
+export async function getHireHistory(businessId: string, excavatorId: string) {
+  const rows = await db.monthlyHire.findMany({
+    where: { businessId, excavatorId },
+    orderBy: { start: "desc" },
+    select: { id: true, excavatorId: true, start: true, end: true, rate: true, party: true, location: true, hourLimit: true,
+      readings: { where: { extraDecision: "CHARGED" }, select: { periodEnd: true, extraAmount: true } } },
+  });
+  return rows.map(({ readings, excavatorId: machine, ...row }) => {
+    const hire = { ...row, rate: Number(row.rate) };
+    const extras = readings.map(x => ({ date: x.periodEnd, amount: Number(x.extraAmount) }));
+    return { ...hire, earned: hireTotal([{ ...hire, excavatorId: machine, extras }], new Date("1900-01-01"), new Date("9999-12-31")) };
+  });
 }
 
 export async function changeHire(
@@ -92,6 +109,30 @@ export async function changeHire(
       }
       const after = await tx.monthlyHire.update({ where: { id: closed.id }, data: { end: null } });
       await recordAudit(tx, { businessId, actor, action: "monthlyHire.resume", entityType: "MonthlyHire", entityId: closed.id, before: closed, after });
+      return { ok: true };
+    }
+    if (input.mode === "edit") {
+      const before = await tx.monthlyHire.findFirst({ where: { ...where, id: input.hireId } });
+      if (!before) return fail("NOT_FOUND", "Monthly hire not found");
+      if (!!before.end !== !!input.end) return fail("CONFLICT", "This Monthly Mode was closed or resumed meanwhile. Reload and try again.");
+      const start = new Date(input.start), end = input.end ? new Date(input.end) : null;
+      if (end && +end < +start) return fail("VALIDATION_FAILED", "The end date cannot be before the start date.");
+      const overlap = await tx.monthlyHire.findFirst({ where: { ...where, id: { not: before.id },
+        AND: [{ OR: [{ end: null }, { end: { gte: start } }] }, end ? { start: { lte: end } } : {}] } });
+      if (overlap) return fail("CONFLICT", "These dates overlap another Monthly Mode period of this machine.");
+      const last = await tx.monthlyReading.findFirst({ where: { hireId: before.id }, orderBy: lastReading.orderBy });
+      // Hire months are counted from the start date, so the saved readings would belong to other months.
+      if (last && +start !== +before.start) {
+        return fail("CONFLICT", "Hour meter readings are saved for this period. Remove them first to change the start date.");
+      }
+      if (last && end && +end !== +before.end! && (+end < +last.periodEnd ||
+        (+last.periodEnd === +before.end! && !monthEndsBetween(before.start, before.end!, before.end!)))) {
+        return fail("CONFLICT", "An hour meter reading is saved up to the old end date. Remove that reading first to change the end date.");
+      }
+      const after = await tx.monthlyHire.update({ where: { id: before.id }, data: { start, end, rate: input.rate,
+        // Readings that were off from the first day stay off from the first day.
+        ...(before.readingsOffSince && +before.readingsOffSince === +before.start ? { readingsOffSince: start } : {}) } });
+      await recordAudit(tx, { businessId, actor, action: "monthlyHire.edit", entityType: "MonthlyHire", entityId: before.id, before, after });
       return { ok: true };
     }
     const before = await tx.monthlyHire.findFirst({

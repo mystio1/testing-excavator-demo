@@ -640,6 +640,23 @@ export async function getWorkAtSetRates(businessId: string, from: Date, to: Date
   }));
 }
 
+/** The newest work entries behind an `unpricedHours` figure, so the owner sees which they are:
+ * `all` for getWorkAtSetRates, otherwise the unbilled Bucket / Breaker work of getWorkTotals. */
+export async function getUnpricedWork(businessId: string, from: Date, to: Date, all: boolean) {
+  const rows = await db.$queryRaw<
+    { id: string; date: Date; hours: number; tool: string | null; workType: "BUCKET" | "BREAKER" | "OTHER"; machine: string; siteId: string; site: string }[]
+  >(Prisma.sql`
+    ${entriesCte({ businessId })}
+    SELECT v."entryId" AS id, v.date, v.hours::float8 AS hours, NULLIF(trim(v.attachment), '') AS tool, v.wtype AS "workType",
+           concat_ws(' ', v."excavatorName", '(' || NULLIF(trim(v."machineNumber"), '') || ')') AS machine,
+           v."siteId", st.name AS site
+    FROM val v JOIN "Site" st ON st.id = v."siteId"
+    WHERE v.date >= ${from}::timestamp AND v.date <= ${to}::timestamp AND v.hours > 0
+      AND ${all ? Prisma.sql`NOT v."onHire" AND v.rate IS NULL` : Prisma.sql`v."rateMissing"`}
+    ORDER BY v.date DESC, v."enteredAt" DESC, v."entryId" LIMIT 30`);
+  return rows;
+}
+
 /** Diesel litres filled per machine in the window (approved entries only). */
 export async function getDieselLitresByMachine(businessId: string, from: Date, to: Date) {
   const rows = await db.$queryRaw<{ excavatorId: string; litres: number }[]>(Prisma.sql`

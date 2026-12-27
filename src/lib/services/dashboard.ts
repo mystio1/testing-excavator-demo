@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { dec, round2, sum, toNumber } from "@/lib/money";
 import { LIVE_BILL } from "@/lib/services/billLifecycle";
 import { billTotalsByCustomer } from "@/lib/services/financials";
-import { getDieselLitresByMachine, getSiteTotals, getWorkAtSetRates, getWorkTotals } from "@/lib/services/siteAnalysis";
+import { getDieselLitresByMachine, getSiteTotals, getUnpricedWork, getWorkAtSetRates, getWorkTotals } from "@/lib/services/siteAnalysis";
 import { computeServiceStatus, latestBasic } from "@/lib/services/serviceStatus";
 import { getSalaryCostsForMonth, getTotalSalaryDue } from "@/lib/services/salary";
 import { currentMonthRange } from "@/lib/utils/dates";
@@ -444,6 +444,10 @@ function revenueIn(data: Awaited<ReturnType<typeof loadRevenue>>, window: Dashbo
   const workValue = round2(sum(machines.map((m) => m.value)));
   const diesel = round2(sum(machines.map((m) => m.diesel)));
   const rental = hireTotal(data.hires, window.from, window.to);
+  // The same rent by machine: hireTotal adds whole paise, so these add up to `rental` exactly.
+  const hires = data.machines
+    .map(({ id, name }) => ({ id, name, rent: hireTotal(data.hires.filter((h) => h.excavatorId === id), window.from, window.to) }))
+    .filter((h) => h.rent !== 0);
   return {
     revenue: round2(workValue.plus(rental).minus(diesel)).toNumber(),
     hours: hoursOf(work, "hours"),
@@ -451,6 +455,9 @@ function revenueIn(data: Awaited<ReturnType<typeof loadRevenue>>, window: Dashbo
     unpricedHours: hoursOf(work, "unpricedHours"),
     workValue: workValue.toNumber(),
     rental,
+    hires,
+    /** Work and monthly rent together, before diesel. */
+    earned: round2(workValue.plus(rental)).toNumber(),
     diesel: diesel.toNumber(),
     dieselPricePerLitre: data.price == null ? null : toNumber(data.price),
     /** Litres that cost nothing here because no diesel price is set. */
@@ -608,6 +615,11 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
   const gstInRange = round2(sum([revenueAgg._sum.cgst, revenueAgg._sum.sgst, revenueAgg._sum.igst]));
   /** The parts of the two figures above, for the card's Detail:
    * billedBeforeGst + gst = billed; billed + rental + unbilled = total; total - paid = pending. */
+  // Which work has no rate: looked up only when there is some.
+  const [unpricedRevenueWork, unpricedUnbilledWork] = await Promise.all([
+    revenueDetail.unpricedHours > 0 ? getUnpricedWork(businessId, start, end, true) : [],
+    workInRange.unpricedHours > 0 ? getUnpricedWork(businessId, start, end, false) : [],
+  ]);
   const totalAmountDetail = {
     billsCount: revenueAgg._count,
     billed: billedInRange.toNumber(),
@@ -617,6 +629,7 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
     unbilled: round2(workInRange.unbilledRevenue).toNumber(),
     unbilledHours: workInRange.unbilledHours,
     unpricedHours: workInRange.unpricedHours,
+    unpricedWork: unpricedUnbilledWork,
     paid: round2(revenueAgg._sum.paidAmount).toNumber(),
   };
   const revenueTrendPct = percentChange(revenueThisMonth, previousRevenue.revenue);
@@ -646,7 +659,7 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
     revenueThisMonth,
     revenueTrendPct,
     /** Every part of `revenueThisMonth`, for the card's Detail. */
-    revenueDetail,
+    revenueDetail: { ...revenueDetail, unpricedWork: unpricedRevenueWork },
     amountReceived,
     /** Payments dated inside the selected window. `revenueThisMonth` / `hoursThisMonth` (and
      * their trends) are likewise for the selected window when one is given — the names are kept
@@ -1155,6 +1168,7 @@ export async function getProfitOverview(businessId: string, range?: DashboardRan
         workUnbilled: round2(work.unbilledRevenue).toNumber(),
         workHours: work.hours,
         unpricedHours: work.unpricedHours,
+        unpricedWork: work.unpricedHours > 0 ? await getUnpricedWork(businessId, start, end, false) : [],
         otherBillLines: otherBillLines.toNumber(),
         charges: charges.toNumber(),
       },

@@ -57,4 +57,23 @@ test("Monthly Mode stays on until it is closed, asks for the reading then, and c
   await page.reload();
   await page.getByRole("button", { name: "Monthly Mode active" }).click();
   await expect(dialog.getByRole("checkbox", { name: /Ask for the hour meter/ })).not.toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  // The History tab lists the period as ongoing; its dates and rent can be edited there.
+  await page.getByRole("tab", { name: "History" }).click();
+  await expect(page.getByText("Ongoing")).toBeVisible();
+  await expect(page.getByText("₹90,000 / month")).toBeVisible();
+  await page.getByText("₹90,000 / month").evaluate((e) => e.scrollIntoView({ block: "center" })); // clear of the bottom menu
+  await page.screenshot({ path: test.info().outputPath("history.png") });
+  await page.getByRole("button", { name: /^Edit Monthly Mode from/ }).click();
+  const earlier = new Date(Date.parse(businessDay()) - 3 * 86_400_000);
+  await dialog.getByLabel("Start date").fill(earlier.toISOString().slice(0, 10));
+  await dialog.getByLabel("Monthly rate (INR)").fill("60000");
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: test.info().outputPath("history-edit.png") });
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("₹60,000 / month")).toBeVisible();
+  await expect(page.getByText(earlier.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }))).toBeVisible();
 });

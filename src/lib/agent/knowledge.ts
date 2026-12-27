@@ -326,7 +326,7 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
       "Open the machine and tap Monthly Mode. Set the rent and, if there is one, the hours allowed per month. It stays on until the owner closes it: tap Close Monthly Mode, check the closing date (today unless changed) and confirm. " +
       "Closed by mistake? Open it again and tap Resume Monthly Mode; the closing date is filled in and can be changed. " +
       "When each month from the start date is complete, and on closing, the owner or operator is asked for the hour meter; over the limit, the owner is asked whether to charge extra. The same settings can switch this reading off for that machine. " +
-      "A corrected rent counts from the first day.",
+      "The machine's History tab lists every period, where dates and rent can be edited.",
   },
   {
     id: "site.analysis",

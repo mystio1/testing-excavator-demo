@@ -415,6 +415,18 @@ describe("the date filter reaches every figure", () => {
 
       // No diesel price yet: nothing to subtract, and the screen is told so.
       expect((await get()).revenueDetail).toMatchObject({ revenue: 7000, hours: 9, unpricedHours: 3, workValue: 7000, diesel: 0, uncostedLitres: 15.5 });
+      // The hours without a rate are named: sites have none for Chaining, so Total does not warn about them.
+      const site = (await db.site.findUniqueOrThrow({ where: { id: siteId } })).name;
+      expect((await get()).revenueDetail.unpricedWork).toEqual([
+        expect.objectContaining({ date: day("2025-09-04"), hours: 3, tool: "Chaining", workType: "OTHER", siteId, site, machine: expect.any(String) }),
+      ]);
+      expect((await get()).totalAmountDetail.unpricedWork).toEqual([]);
+      await db.site.update({ where: { id: siteId }, data: { breakerRate: null } });
+      const missing = [expect.objectContaining({ date: day("2025-09-03"), hours: 2, tool: "Breaker", workType: "BREAKER" })];
+      expect((await get()).totalAmountDetail).toMatchObject({ unpricedHours: 2, unpricedWork: missing });
+      expect((await getProfitOverview(businessId, september)).details.revenue).toMatchObject({ unpricedHours: 2, unpricedWork: missing });
+      expect((await get()).revenueDetail.unpricedWork.map((w) => w.tool)).toEqual(["Chaining", "Breaker"]);
+      await db.site.update({ where: { id: siteId }, data: { breakerRate: 1500 } });
       await db.business.update({ where: { id: businessId }, data: { dieselPricePerLitre: 90 } });
       expect((await get()).revenueThisMonth).toBe(5605); // 4 x 1000 + 2 x 1500 - 15.5 x 90
       expect(await chart()).toEqual([3100, 2505]);
@@ -439,6 +451,8 @@ describe("the date filter reaches every figure", () => {
       expect(hired).toMatchObject({ hours: 0, hireHours: 9, unpricedHours: 0, workValue: 0, diesel: 1200 });
       expect(hired.rental).toBeGreaterThan(0);
       expect(hired.revenue).toBe(hired.rental - 1200);
+      expect(hired.earned).toBe(hired.rental);
+      expect(hired.hires).toEqual([{ id: excavatorId, name: expect.any(String), rent: hired.rental }]);
     } finally {
       await db.bill.deleteMany({ where: { businessId: g.businessId } });
       await cleanupTenant(g.businessId);

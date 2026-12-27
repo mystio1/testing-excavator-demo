@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { db } from "@/lib/db";
 import { businessDay, dueMonth } from "@/lib/monthly";
 import {
-  changeHire, decideExtra, getClosedHire, getDueReading, getMonthlyAlerts, getMonthlyReadings, hiresFor, hireTotal, monthlySchema,
+  changeHire, decideExtra, getClosedHire, getDueReading, getHireHistory, getMonthlyAlerts, getMonthlyReadings, hiresFor, hireTotal, monthlySchema,
   recordReading, removeReading,
 } from "@/lib/services/monthly";
 import { POST as operatorPOST } from "@/app/api/operator/monthly-reading/route";
@@ -272,6 +272,54 @@ describe("month-end readings", () => {
     expect(hireTotal(hires, D(ago(2)), D(ago(2)))).toBeGreaterThan(0);
     await close(id);
     expect(failed(await change(id, { mode: "resume", hireId, date: ago(1) })).code).toBe("CONFLICT"); // not the latest one
+  });
+
+  it("lists every period: one that went on is ongoing from its first day, one resumed later is a new period", async () => {
+    const id = await hired({ date: ago(20) });
+    const show = async () => (await getHireHistory(t.businessId, id)).map((h) => [iso(h.start), h.end && iso(h.end)]);
+    const first = await close(id, ago(12));
+    expect(await show()).toEqual([[ago(20), ago(12)]]);
+    ok(await change(id, { mode: "resume", hireId: first, date: ago(12) }));
+    expect(await show()).toEqual([[ago(20), null]]);
+    await close(id, ago(12));
+    ok(await change(id, { mode: "resume", hireId: first, date: ago(5) }));
+    expect(await show()).toEqual([[ago(5), null], [ago(20), ago(12)]]);
+    const earned = (await getHireHistory(t.businessId, id)).reduce((n, h) => n + h.earned, 0);
+    expect(earned).toBeCloseTo(await revenue(id), 2);
+  });
+
+  it("lets the owner edit the dates and rent of any period, but not into another one or away from its readings", async () => {
+    const id = await hired({ date: ago(20), askReading: false });
+    const first = await close(id, ago(12));
+    const edit = (hireId: string, start: string, end: string | undefined, rate = 90000) => change(id, { mode: "edit", hireId, start, end, rate });
+    const before = await revenue(id);
+    ok(await edit(first, ago(24), ago(10), 60000));
+    expect((await getHireHistory(t.businessId, id))[0]).toMatchObject({ start: D(ago(24)), end: D(ago(10)), rate: 60000 });
+    expect((await db.monthlyHire.findUniqueOrThrow({ where: { id: first } })).readingsOffSince).toEqual(D(ago(24)));
+    expect(await revenue(id)).not.toBe(before);
+    expect((await auditRows(t.businessId, "MonthlyHire", first)).map((r) => r.action)).toContain("monthlyHire.edit");
+
+    ok(await change(id, { mode: "resume", hireId: first, date: ago(5) }));
+    const second = (await active(id)).id;
+    expect(failed(await edit(first, ago(24), ago(5))).code).toBe("CONFLICT"); // into the running one
+    expect(failed(await edit(second, ago(10), undefined)).code).toBe("CONFLICT"); // into the closed one
+    expect(failed(await edit(first, ago(9), ago(10))).code).toBe("VALIDATION_FAILED");
+    expect(failed(await edit(first, ago(24), undefined)).code).toBe("CONFLICT"); // reopening is Resume's work
+    expect(failed(await edit(second, ago(5), ago(1))).code).toBe("CONFLICT"); // closing has its own step
+    ok(await edit(second, ago(9), undefined, 75000));
+    expect(await active(id)).toMatchObject({ id: second, start: D(ago(9)) });
+
+    const read = await hired({ date: ago(10) });
+    const hireId = await close(read, ago(3));
+    ok(await enter(read, 1040));
+    const fix = (start: string, end: string, rate = 90000) => change(read, { mode: "edit", hireId, start, end, rate });
+    expect(failed(await fix(ago(11), ago(3))).error).toContain("Remove them first");
+    expect(failed(await fix(ago(10), ago(2))).error).toContain("Remove that reading first");
+    expect(failed(await fix(ago(10), ago(4))).error).toContain("Remove that reading first");
+    ok(await fix(ago(10), ago(3), 50000)); // the rent alone can always be corrected
+
+    const elsewhere = await hired();
+    expect(failed(await changeHire(t.businessId, elsewhere, { mode: "edit", hireId, start: ago(10), end: ago(3), rate: 1 }, t.actor)).code).toBe("NOT_FOUND");
   });
 
   it("asks the assigned operator, without showing limits or money, and only for their machine", async () => {
