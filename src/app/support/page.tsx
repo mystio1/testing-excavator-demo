@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { AlertCircle, KeyRound, LogOut, Search, Shield, Snowflake, Trash2, User, X } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/api-client";
+import { cn } from "@/lib/utils";
+import { formatDateTime } from "@/lib/utils/dates";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -43,6 +45,7 @@ type Business = {
   name: string;
   createdAt: string;
   frozen: boolean;
+  plan: "free" | "premium";
   purgeAfter: string | null;
   maxOperators: number | null;
   maxBillsPerDay: number | null;
@@ -182,6 +185,7 @@ function BusinessDirectory({
   const [notices, setNotices] = useState<{ code: string; completedAt: string }[]>([]);
   const [loadError, setLoadError] = useState("");
   const [search, setSearch] = useState("");
+  const [tab, setTab] = useState<"active" | "deleted">("active");
 
   async function load() {
     try {
@@ -211,11 +215,15 @@ function BusinessDirectory({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
-  const filtered = (businesses ?? []).filter((b) => {
-    const q = search.trim().toLowerCase();
-    if (!q) return true;
-    return b.name.toLowerCase().includes(q) || b.code.toLowerCase().includes(q);
-  });
+  const active = (businesses ?? []).filter((b) => !b.purgeAfter);
+  // The one that will be gone first comes first.
+  const deleted = (businesses ?? [])
+    .filter((b) => b.purgeAfter)
+    .sort((a, b) => new Date(a.purgeAfter!).getTime() - new Date(b.purgeAfter!).getTime());
+  const q = search.trim().toLowerCase();
+  const filtered = (tab === "active" ? active : deleted).filter(
+    (b) => !q || b.name.toLowerCase().includes(q) || b.code.toLowerCase().includes(q),
+  );
 
   return (
     <main className="min-h-screen bg-background p-4 sm:p-8">
@@ -228,7 +236,7 @@ function BusinessDirectory({
                 Support Console
               </h1>
               <p className="text-sm text-muted-foreground">
-                {businesses ? `${businesses.length} business${businesses.length === 1 ? "" : "es"} registered.` : "Loading..."}
+                {businesses ? `${active.length} active business${active.length === 1 ? "" : "es"}.` : "Loading..."}
               </p>
             </div>
             <Button size="sm" variant="ghost" onClick={onExit}>
@@ -238,13 +246,27 @@ function BusinessDirectory({
           </CardContent>
         </Card>
 
-        {notices.length > 0 && (
-          <div role="status" className="max-h-40 overflow-auto rounded-xl border bg-card p-4 text-sm">
-            <strong>Permanent deletion notifications</strong>
-            {notices.map(n => <p key={n.code + n.completedAt}>
-              Business {n.code} permanently deleted after 15 days · {new Date(n.completedAt).toLocaleString()}
-            </p>)}
-          </div>
+        <div className="flex gap-2 rounded-lg bg-muted p-1">
+          {([["active", "Active", active.length], ["deleted", "Deleted", deleted.length]] as const).map(([key, label, count]) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={tab === key}
+              onClick={() => setTab(key)}
+              className={cn(
+                "min-h-10 flex-1 rounded-md py-2 text-sm font-semibold",
+                tab === key ? "bg-background shadow-sm" : "text-muted-foreground",
+              )}
+            >
+              {label}
+              {businesses ? ` (${count})` : ""}
+            </button>
+          ))}
+        </div>
+        {tab === "deleted" && (
+          <p className="text-sm text-muted-foreground">
+            A deleted account stays here for 15 days and can be restored with all its data. After that it is deleted forever.
+          </p>
         )}
         {loadError && <p role="alert" className="text-sm font-medium text-destructive">{loadError}</p>}
 
@@ -271,7 +293,9 @@ function BusinessDirectory({
 
         {!businesses && <p className="py-8 text-center text-sm text-muted-foreground">Loading...</p>}
         {businesses && filtered.length === 0 && (
-          <p className="py-8 text-center text-sm text-muted-foreground">No businesses match your search.</p>
+          <p className="py-8 text-center text-sm text-muted-foreground">
+            {q ? "No businesses match your search." : tab === "deleted" ? "No deleted accounts." : "No businesses yet."}
+          </p>
         )}
 
         <div className="flex flex-col gap-3">
@@ -279,9 +303,28 @@ function BusinessDirectory({
             <BusinessRow key={business.id} business={business} token={token} onChanged={load} />
           ))}
         </div>
+
+        {tab === "deleted" && notices.length > 0 && (
+          <div className="max-h-60 overflow-auto rounded-xl border bg-card p-4 text-sm">
+            <h2 className="font-bold">Permanently deleted</h2>
+            {notices.map((n) => (
+              <p key={n.code + n.completedAt}>
+                {n.code} · {formatDateTime(new Date(n.completedAt))}
+              </p>
+            ))}
+          </div>
+        )}
       </div>
     </main>
   );
+}
+
+/** "12 days left to restore", counting down to the hour on the last day. */
+function restoreTimeLeft(purgeAfter: string) {
+  const hours = Math.ceil((new Date(purgeAfter).getTime() - Date.now()) / 3_600_000);
+  if (hours <= 0) return "Restore time is over";
+  const [n, unit] = hours <= 24 ? [hours, "hour"] : [Math.ceil(hours / 24), "day"];
+  return `${n} ${unit}${n === 1 ? "" : "s"} left to restore`;
 }
 
 function BusinessRow({ business, token, onChanged }: { business: Business; token: string; onChanged: () => void }) {
@@ -295,7 +338,9 @@ function BusinessRow({ business, token, onChanged }: { business: Business; token
               <Badge variant="outline" className="font-mono text-xs">
                 Code: {business.code}
               </Badge>
-              {business.frozen && (
+              {business.plan === "premium" && <Badge className="bg-amber-100 text-xs text-amber-900">Premium</Badge>}
+              {business.purgeAfter && <Badge className="bg-destructive/10 text-xs text-destructive">DELETED</Badge>}
+              {business.frozen && !business.purgeAfter && (
                 <Badge className="bg-primary text-primary-foreground text-xs">
                   <Snowflake className="size-3" />
                   FROZEN
@@ -325,11 +370,12 @@ function BusinessRow({ business, token, onChanged }: { business: Business; token
 
         <div className="flex flex-wrap items-center gap-2">
           {business.purgeAfter ? (
-            <p className="text-sm font-medium text-destructive">
-              Deleted · Recovery ends {new Date(business.purgeAfter).toLocaleString()}. Permanent deletion follows automatically.
+            <p className="w-full text-sm font-medium text-destructive">
+              {restoreTimeLeft(business.purgeAfter)}. It is deleted forever on {formatDateTime(new Date(business.purgeAfter))}.
             </p>
           ) : <>
           <ManageLimitsDialog business={business} token={token} onChanged={onChanged} />
+          <PlanDialog business={business} token={token} onChanged={onChanged} />
           <FreezeDialog business={business} token={token} onChanged={onChanged} />
           <AccessAdminDialog business={business} token={token} disabled={business.userCount === 0} />
           <ClearDataDialog business={business} token={token} onChanged={onChanged} />
@@ -394,6 +440,62 @@ function AccessAdminDialog({ business, token, disabled }: { business: Business; 
           </Button>
           <Button onClick={handleAccess} disabled={pending || !reasonOk(reason)}>
             {pending ? "Accessing..." : "Access Admin"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Free or Premium bill looks. There is no payment in the app: support turns Premium on. */
+function PlanDialog({ business, token, onChanged }: { business: Business; token: string; onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const next = business.plan === "premium" ? "free" : "premium";
+
+  async function handleConfirm() {
+    setPending(true);
+    setError("");
+    try {
+      await apiFetch("/api/support/plan", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ businessCode: business.code, plan: next, reason: reason.trim() }),
+      });
+      setOpen(false);
+      setReason("");
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not change the plan");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger render={<Button size="sm" variant="outline" />}>{next === "premium" ? "Make Premium" : "Make Free"}</DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            {next === "premium" ? "Turn on Premium" : "Go back to Free"} for {business.name}?
+          </DialogTitle>
+        </DialogHeader>
+        <p className="text-sm text-muted-foreground">
+          {next === "premium"
+            ? "All 15 bill themes, custom colours and the other Premium options become available."
+            : "New bills use the free options. Bills already issued keep their look."}
+        </p>
+        <ReasonField id="plan-reason" value={reason} onChange={setReason} disabled={pending} />
+        {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
+        <DialogFooter>
+          <Button variant="secondary" onClick={() => setOpen(false)} disabled={pending}>
+            Cancel
+          </Button>
+          <Button onClick={handleConfirm} disabled={pending || !reasonOk(reason)}>
+            {pending ? "Please wait..." : next === "premium" ? "Turn on Premium" : "Make Free"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -720,7 +822,7 @@ function RecoveryDialog({ business, token, onChanged }: { business: Business; to
       <DialogHeader><DialogTitle>{restoring ? "Restore" : "Delete"} {business.name}?</DialogTitle></DialogHeader>
       <p className="text-sm">{restoring
         ? "Restore all data and the previous account access status."
-        : "Access stops immediately. Support can restore all data for 15 days. After that, all business records are permanently deleted and a notification appears here."}</p>
+        : "The owner and operators can't sign in any more. The account moves to Deleted, where you can restore it with all its data for 15 days. After that everything is deleted forever."}</p>
       <ReasonField id={"recovery-" + business.id} value={reason} onChange={setReason} disabled={pending} />
       <label className="text-sm">Type <strong>{business.code}</strong> to confirm
         <Input autoComplete="off" value={confirmCode} onChange={e => setCode(e.target.value)} disabled={pending} />

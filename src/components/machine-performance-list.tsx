@@ -143,7 +143,7 @@ export function MachinePerformanceList({ diesel = false }: { diesel?: boolean } 
                     <Link className="block truncate font-bold hover:underline" href={"/excavators/detail?id=" + encodeURIComponent(m.id)}>{m.name}</Link>
                     <p className="truncate text-xs text-muted-foreground">SN: {m.machineNumber || "—"}</p>
                   </div>
-                  <StatusBadge status={m.status} />
+                  <StatusBadge status={m.status} monthlyMode={m.monthlyMode} />
                 </div>
                 <div className="m-2 rounded-xl border bg-card p-3">
                   <h3 className="flex items-center gap-2 border-b pb-2 font-semibold"><Fuel className="size-5 text-primary-text" />Diesel Summary</h3>
@@ -194,7 +194,7 @@ export function MachinePerformanceList({ diesel = false }: { diesel?: boolean } 
                   {/* Top line: name, with the status as a small tag in the top-right corner */}
                   <div className="flex items-start justify-between gap-2">
                     <p className="min-w-0 truncate font-bold">{m.name}</p>
-                    <StatusBadge status={m.status} className="h-5 shrink-0 gap-1 px-1.5 text-[11px]" />
+                    <StatusBadge status={m.status} monthlyMode={m.monthlyMode} className="h-5 shrink-0 gap-1 px-1.5 text-[11px]" />
                   </div>
                   {/* Second line: number · hours on the left, amount on the right */}
                   <div className="flex items-end justify-between gap-3">

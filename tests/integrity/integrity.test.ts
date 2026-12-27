@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import pg from "pg";
 import { db } from "@/lib/db";
 import { addPayment, createBill, createDirectBill, createSummaryBill } from "@/lib/services/bills";
-import { cleanupTenant, createCompletedSession, createTenant, type TestTenant } from "../helpers/tenant";
+import { cleanupTenant, createCompletedSession, createTenant, taxOf, type TestTenant } from "../helpers/tenant";
 import { billInput, directInput, ok, summaryInput, uniq } from "../bills/helpers";
 // Plain ESM shared with scripts/audit-integrity.mjs (`npm run audit:integrity`).
 import { CHECKS, CONTROL_CHECKS, runChecks } from "../../scripts/lib/integrity-checks.mjs";
@@ -57,7 +57,7 @@ async function summaryBill(over: Parameters<typeof summaryInput>[1] = {}) {
 
 describe("a healthy tenant", () => {
   it("passes every invariant (normal, GST, summary and direct bills, with a part payment)", async () => {
-    const gst = await normalBill({ billType: "GST", gstPercentage: 18, billNumber: `GST-${uniq()}`, transportCharges: 500, discount: 200 });
+    const gst = await normalBill({ billType: "GST", taxId: taxOf(a, "gst-18"), billNumber: `GST-${uniq()}`, transportCharges: 500, discount: 200 });
     await summaryBill();
     const direct = ok(await createDirectBill(a.businessId, a.actor, directInput(a, { transportCharges: 300, dieselLiters: 5, dieselPricePerLiter: 90 }))).bill;
     ok(await addPayment(a.businessId, a.actor, { billId: gst.bill.id, amount: 1234.56, date: "2026-10-03" }));
@@ -119,7 +119,7 @@ describe("each invariant detects its own corruption", () => {
   });
 
   it("bill-gst-amount", async () => {
-    const { bill } = await normalBill({ billType: "GST", gstPercentage: 18, billNumber: `GST-${uniq()}` });
+    const { bill } = await normalBill({ billType: "GST", taxId: taxOf(a, "gst-18"), billNumber: `GST-${uniq()}` });
     await db.bill.update({ where: { id: bill.id }, data: { cgst: { increment: 1 } } });
     expect((await check("bill-gst-amount")).sample).toContain(bill.id);
   });

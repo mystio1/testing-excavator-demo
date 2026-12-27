@@ -8,6 +8,7 @@ import { useApiForm } from "@/lib/use-api-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { MachineBillingFields, readMachineBilling } from "@/components/billing-fields";
 import { Card, CardContent } from "@/components/ui/card";
 import { ArchiveButton } from "@/components/archive-button";
 
@@ -19,6 +20,11 @@ type Excavator = {
   model: string | null;
   purchaseDate: Date | null;
   serviceIntervalHrs: number | null;
+  machineType?: string | null;
+  tonnage?: number | null;
+  attachments?: unknown;
+  hourlyRates?: unknown;
+  minimumHours?: number | null;
   /** Optimistic-concurrency token: sent back as expectedVersion on save. */
   version: number;
 };
@@ -63,6 +69,7 @@ export function EditExcavatorForm({
       model: fd.get("model"),
       purchaseDate: fd.get("purchaseDate"),
       serviceIntervalHrs: fd.get("serviceIntervalHrs") || undefined,
+      ...readMachineBilling(fd, excavator),
     });
     if (ok) {
       await mutate((key) => typeof key === "string" && key.startsWith("/api/excavators"));
@@ -138,7 +145,8 @@ export function EditExcavatorForm({
                 className="h-12 text-base"
               />
             </div>
-            {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
+            <MachineBillingFields machine={excavator} />
+          {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
             {conflict && (
               <Button type="button" variant="outline" className="h-11" onClick={() => window.location.reload()}>
                 Reload latest version

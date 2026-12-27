@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { brandingSchema } from "@/lib/bill-themes";
+import { stateField } from "@/lib/indian-states";
 
 export const businessProfileSchema = z.object({
   name: z.string().trim().min(1, "Enter your business name").max(200, "Business name is too long"),
@@ -6,6 +8,10 @@ export const businessProfileSchema = z.object({
   phone: z.string().trim().min(6, "Enter a valid phone number").max(30, "Phone number is too long"),
   address: z.string().trim().max(500, "Address is too long").optional(),
   gstNumber: z.string().trim().max(30, "GST number is too long").optional(),
+  // Left out by an app that does not know them: the saved value stays. "" clears.
+  state: stateField,
+  upiId: z.union([z.literal(""), z.string().trim().max(100).regex(/^[\w.-]+@[\w.-]+$/, "A UPI id looks like name@bank")]).optional(),
+  billTerms: z.string().trim().max(1000, "Terms are too long").optional(),
   defaultServiceIntervalHrs: z.coerce.number().min(1, "Must be greater than 0"),
   maintenanceAlertThresholdHrs: z.coerce.number().min(1, "Must be greater than 0"),
 });
@@ -215,6 +221,15 @@ export function buildBillLetterheadSchema(stored: StoredLetterheadImages = {}) {
   });
 }
 
+/** Settings > Bill Themes. An image left out stays; "" removes it. */
+export function buildBillBrandingSchema(stored: StoredLetterheadImages = {}) {
+  return z.object({
+    branding: brandingSchema,
+    logoUrl: letterheadImage("Logo", stored.logoLeftUrl ?? stored.logoRightUrl),
+    signatureUrl: letterheadImage("Signature", stored.signatureUrl),
+  });
+}
+
 /** Strict form: every image present in the body is fully validated. */
 export const billLetterheadSchema = buildBillLetterheadSchema();
 
@@ -241,6 +256,13 @@ export const bankAccountSchema = z.object({
   branch: z.string().trim().max(200, "Branch is too long").optional(),
   isDefaultForGst: z.coerce.boolean().optional(),
   isDefaultForNonGst: z.coerce.boolean().optional(),
+});
+
+/** Payment QR for bills. The picture left out = unchanged, "" = removed. */
+export const paymentQrSchema = z.object({
+  qrUrl: letterheadImage("QR code"),
+  onGst: z.boolean(),
+  onNonGst: z.boolean(),
 });
 
 /** Bill layout chosen in the Bills tab. */

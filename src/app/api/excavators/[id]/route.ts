@@ -1,4 +1,4 @@
-import { changeHire, monthlySchema } from "@/lib/services/monthly";
+import { changeHire, getMonthlyReadings, monthlySchema } from "@/lib/services/monthly";
 import { db } from "@/lib/db";
 import { requireBusinessApi } from "@/lib/api-auth";
 import { errorResponse, failureResponse } from "@/lib/api-error";
@@ -15,14 +15,15 @@ export const GET = withApi("excavators.get", async (_req, { params }: Ctx) => {
   if (auth.error) return auth.error;
   const { id } = await params;
 
-  const [detail, siteOptions, hire] = await Promise.all([
+  const [detail, siteOptions, hire, monthly] = await Promise.all([
     getExcavatorDetail(auth.session.businessId, id),
     listSiteOptions(auth.session.businessId),
     db.monthlyHire.findFirst({ where: { businessId: auth.session.businessId, excavatorId: id, end: null } }),
+    getMonthlyReadings(auth.session.businessId, id),
   ]);
   if (!detail) return errorResponse("NOT_FOUND", "Machine not found");
 
-  return json({ detail, siteOptions, hire: hire && { ...hire, rate: Number(hire.rate) } });
+  return json({ detail, siteOptions, monthly, hire: hire && { ...hire, rate: Number(hire.rate) } });
 });
 
 export const PATCH = withApi("excavators.update", async (req, { params }: Ctx) => {
@@ -31,7 +32,7 @@ export const PATCH = withApi("excavators.update", async (req, { params }: Ctx) =
   const { id } = await params;
 
   if (new URL(req.url).searchParams.get("monthly") === "1") {
-    const result = await changeHire(auth.session.businessId, id, await parseBody(req, monthlySchema));
+    const result = await changeHire(auth.session.businessId, id, await parseBody(req, monthlySchema), auth.actor);
     if ("error" in result) return failureResponse(result);
     return json(result);
   }

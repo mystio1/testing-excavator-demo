@@ -5,6 +5,8 @@ import { computeTotals } from "@/components/bill/editor/bill-math";
 import type { BillFields, DirectFields, Row } from "@/components/bill/editor/types";
 import { Decimal, dec, gstSplit, lineAmount, paymentStatus, round2, sum } from "@/lib/money";
 import { normalBillTotals, readCharges } from "@/lib/services/bills";
+import { NO_BILL_TAX, billTax } from "@/lib/services/taxes";
+import { legacyTax, type TaxOption } from "@/lib/tax";
 
 /**
  * Property-based checks of the money pipeline. Example tests only cover the
@@ -28,7 +30,17 @@ const charge = amount(99_999_99);
 const gstRate = fc.constantFrom(5, 12, 18, 28);
 const billType = fc.constantFrom<"GST" | "NON_GST">("GST", "NON_GST");
 
-const line = fc.record({ hours, rate });
+const taxes: TaxOption[] = [0, 0.25, 3, 5, 12, 18, 28, 40].map((r) => ({ ...legacyTax(r), id: `gst-${r}`, value: `gst-${r}` }));
+const taxValue = fc.constantFrom("NONE", ...taxes.map((t) => t.value));
+const taxFor = (value: string) => {
+  const found = taxes.find((t) => t.value === value);
+  if (!found) return null;
+  const { value: _value, ...tax } = found;
+  void _value;
+  return tax;
+};
+
+const line = fc.record({ hours, rate, taxId: taxValue });
 const scenario = fc.record({
   lines: fc.array(line, { minLength: 1, maxLength: 12 }),
   transport: charge,
@@ -37,8 +49,11 @@ const scenario = fc.record({
   bucket: charge,
   breaker: charge,
   discount: charge,
+  deductTransport: fc.boolean(),
+  deductFuel: fc.boolean(),
+  deductExtra: fc.boolean(),
   billType,
-  gst: gstRate,
+  gst: taxValue,
 });
 
 const emptyDirect: DirectFields = {
@@ -49,17 +64,21 @@ const emptyDirect: DirectFields = {
   bucketRate: "",
   breakerHours: "",
   breakerRate: "",
+  otherTools: [],
+  startMeter: "",
+  endMeter: "",
 };
 
 describe("client preview agrees with the server to the paisa", () => {
   it("normal bills: subtotal, tax and total", () => {
     fc.assert(
       fc.property(scenario, (s) => {
-        const rows = s.lines.map((l, i) => ({ key: i, excavatorId: "m", siteName: "s", fromDate: "2026-10-01", toDate: "2026-10-01", hours: text(l.hours), rate: text(l.rate) }) as unknown as Row);
+        const rows = s.lines.map((l, i) => ({ key: i, excavatorId: "m", siteName: "s", fromDate: "2026-10-01", toDate: "2026-10-01", hours: text(l.hours), rate: text(l.rate), taxId: l.taxId }) as unknown as Row);
         const client = computeTotals({
           isDirect: false,
           rows,
           direct: emptyDirect,
+          taxes,
           fields: {
             transport: text(s.transport),
             fuel: text(s.fuel),
@@ -67,8 +86,12 @@ describe("client preview agrees with the server to the paisa", () => {
             bucket: text(s.bucket),
             breaker: text(s.breaker),
             discount: text(s.discount),
+            deductTransport: s.deductTransport,
+            deductFuel: s.deductFuel,
+            deductExtra: s.deductExtra,
             billType: s.billType,
-            gstPercentage: s.gst,
+            taxId: "NONE",
+            chargesTaxId: s.gst,
             // No diesel in this scenario, so nothing comes off the total and
             // the client preview stays comparable to normalBillTotals.
             dieselLiters: "",
@@ -82,8 +105,12 @@ describe("client preview agrees with the server to the paisa", () => {
             | "bucket"
             | "breaker"
             | "discount"
+            | "deductTransport"
+            | "deductFuel"
+            | "deductExtra"
             | "billType"
-            | "gstPercentage"
+            | "taxId"
+            | "chargesTaxId"
             | "dieselLiters"
             | "dieselRate"
             | "deductDiesel"
@@ -98,15 +125,23 @@ describe("client preview agrees with the server to the paisa", () => {
           bucketCharge: s.bucket,
           breakerCharge: s.breaker,
           discount: s.discount,
+          deductTransport: s.deductTransport,
+          deductFuel: s.deductFuel,
+          deductExtra: s.deductExtra,
         });
-        const server = normalBillTotals(subtotal, charges, s.billType, s.gst);
+        const net = normalBillTotals(subtotal, charges, dec(0)).taxable.minus(subtotal);
+        const applied =
+          s.billType === "GST"
+            ? billTax([...s.lines.map((l) => ({ tax: taxFor(l.taxId), amount: lineAmount(l.hours, l.rate) })), { tax: taxFor(s.gst), amount: net }])
+            : NO_BILL_TAX;
+        const server = normalBillTotals(subtotal, charges, applied.tax);
 
         expect(client.subtotal).toBe(subtotal.toNumber());
         expect(client.taxable).toBe(server.taxable.toNumber());
         expect(client.total).toBe(server.total.toNumber());
         // CGST + SGST is the whole tax, and the server's total includes exactly it.
         if (s.billType === "GST") {
-          const tax = (server.cgst ?? dec(0)).plus(server.sgst ?? dec(0));
+          const tax = (applied.cgst ?? dec(0)).plus(applied.sgst ?? dec(0));
           expect(client.tax).toBe(tax.toNumber());
         } else {
           expect(client.tax).toBe(0);

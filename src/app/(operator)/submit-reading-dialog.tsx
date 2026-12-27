@@ -3,8 +3,6 @@
 import { useState } from "react";
 import { useSWRConfig } from "swr";
 import { Clock } from "lucide-react";
-import { apiFetch } from "@/lib/api-client";
-import { useApiForm } from "@/lib/use-api-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -13,6 +11,7 @@ import { AttachmentPicker } from "@/components/attachment-picker";
 import { WorkTotalHours, workTotalHours } from "@/components/work-total-hours";
 import { cn } from "@/lib/utils";
 import { ot, otMsg, type OperatorLang } from "@/lib/i18n/operator";
+import { useOperatorForm } from "./offline-provider";
 import {
   Dialog,
   DialogContent,
@@ -22,15 +21,17 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 
+import { StartReadingInput } from "@/components/start-reading";
+import { lastReadingFor } from "@/lib/last-reading";
 import { todayLocal } from "@/lib/utils/dates";
 
+const BLANK = { endHourMeter: "", startTime: "", stopTime: "", breakMinutes: "0" };
+
 export function SubmitReadingDialog({
-  workSessionId,
-  currentHourMeter,
+  job,
   lang,
 }: {
-  workSessionId: string;
-  currentHourMeter: number;
+  job: { id: string; startHourMeter: number; dailyLogs: Parameters<typeof lastReadingFor>[1] };
   lang: OperatorLang;
 }) {
   const { mutate } = useSWRConfig();
@@ -38,19 +39,17 @@ export function SubmitReadingDialog({
   const today = todayLocal();
   const [open, setOpen] = useState(false);
   const [toolError, setToolError] = useState<string | null>(null);
-  const [readings, setReadings] = useState({
-    startHourMeter: String(currentHourMeter),
-    endHourMeter: "",
-    startTime: "",
-    stopTime: "",
-    breakMinutes: "0",
-  });
+  const [typed, setTyped] = useState(BLANK);
+  const [date, setDate] = useState(today);
+  const [typedStart, setTypedStart] = useState<string | null>(null);
+  // Worked out on every render, so it follows a reading saved a moment ago.
+  const last = lastReadingFor(job, job.dailyLogs, date);
+  const readings = { ...typed, startHourMeter: last.exact ? String(last.reading) : (typedStart ?? String(last.reading)) };
   const totalHours = workTotalHours({ mode, ...readings });
-  const onReading = (field: keyof typeof readings) => (e: React.ChangeEvent<HTMLInputElement>) =>
-    setReadings((prev) => ({ ...prev, [field]: e.target.value }));
-  const { error, pending, run } = useApiForm(async (body: Record<string, unknown>) => {
-    await apiFetch("/api/operator/daily-log", { method: "POST", body: JSON.stringify(body) });
-  });
+  const onReading = (field: keyof typeof BLANK) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setTyped((prev) => ({ ...prev, [field]: e.target.value }));
+  const { error, pending, run } = useOperatorForm("reading");
+  const [problem, setProblem] = useState<string | null>(null);
   const t = (key: string) => ot(lang, key);
 
   /** Saves straight away. Diesel left in the tank is asked for once, on the
@@ -62,10 +61,19 @@ export function SubmitReadingDialog({
       setToolError(t("tool.required"));
       return;
     }
+    // Checked here too: without a network the server can't say so until much later.
+    const taken = job.dailyLogs.some((l) => l.status !== "REJECTED" && new Date(l.date).toISOString().slice(0, 10) === date);
+    const refusal = taken
+      ? "A reading for this date is already submitted"
+      : totalHours == null
+        ? "Working hours must be greater than 0 — check the times or readings"
+        : null;
+    setProblem(refusal);
+    if (refusal) return;
     const diesel = fd.get("dieselLiters");
     const remaining = fd.get("remainingDieselLiters");
     const ok = await run({
-      workSessionId,
+      workSessionId: job.id,
       date: fd.get("date"),
       startHourMeter: fd.get("startHourMeter") || undefined,
       endHourMeter: fd.get("endHourMeter") || undefined,
@@ -76,14 +84,20 @@ export function SubmitReadingDialog({
       remainingDieselLiters: remaining || undefined,
       notes: fd.get("notes") || undefined,
       attachment: fd.get("attachment"),
+      hours: totalHours ?? undefined,
     });
-    if (ok) {
-      await mutate("/api/operator/home");
-      setOpen(false);
-    }
+    if (ok) setOpen(false);
   }
 
   function handleOpen(v: boolean) {
+    if (v) {
+      setTyped(BLANK);
+      setDate(todayLocal());
+      setTypedStart(null);
+      setToolError(null);
+      setProblem(null);
+      void mutate("/api/operator/home");
+    }
     setOpen(v);
   }
 
@@ -107,7 +121,7 @@ export function SubmitReadingDialog({
             <Label htmlFor="date" className="text-base">
               {t("submitReading.date")}
             </Label>
-            <Input id="date" name="date" type="date" defaultValue={today} required className="h-12 text-base" />
+            <Input id="date" name="date" type="date" value={date} onChange={(e) => setDate(e.target.value)} required className="h-12 text-base" />
           </div>
 
           <div className="flex gap-2 rounded-lg bg-muted p-1">
@@ -141,15 +155,12 @@ export function SubmitReadingDialog({
                 <Label htmlFor="startHourMeter" className="text-base">
                   {t("submitReading.startMeter")}
                 </Label>
-                <Input
+                <StartReadingInput
                   id="startHourMeter"
                   name="startHourMeter"
-                  type="number"
-                  step="0.1"
-                  min="0"
+                  locked={last.exact}
                   value={readings.startHourMeter}
-                  onChange={onReading("startHourMeter")}
-                  className="h-12 text-base"
+                  onChange={(e) => setTypedStart(e.target.value)}
                 />
               </div>
               <div className="flex flex-col gap-2">
@@ -160,13 +171,14 @@ export function SubmitReadingDialog({
                   id="endHourMeter"
                   name="endHourMeter"
                   type="number"
-                  step="0.1"
+                  step="0.01"
                   min="0"
                   value={readings.endHourMeter}
                   onChange={onReading("endHourMeter")}
                   className="h-12 text-base"
                 />
               </div>
+              {last.exact && <p className="col-span-2 -mt-2 text-sm text-muted-foreground">{t("reading.follows")}</p>}
             </div>
           ) : (
             <>
@@ -270,7 +282,7 @@ export function SubmitReadingDialog({
             <Textarea id="notes" name="notes" placeholder={t("startWork.notePlaceholder")} className="min-h-20" />
           </div>
 
-          {error && <p role="alert" className="text-sm font-medium text-destructive">{otMsg(lang, error)}</p>}
+          {(problem ?? error) && <p role="alert" className="text-sm font-medium text-destructive">{otMsg(lang, (problem ?? error)!)}</p>}
 
           <DialogFooter className="-mx-0 -mb-0 rounded-none border-0 bg-transparent p-0 sm:justify-stretch">
             <Button type="submit" size="lg" className="h-12 w-full text-base" disabled={pending}>

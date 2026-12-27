@@ -5,7 +5,7 @@ import { Capacitor } from "@capacitor/core";
 import { Share2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FileSaver } from "@/lib/native/file-saver";
-import { billNodeToPdfBlob, billPdfFilename, blobToBase64, waNumber } from "@/lib/bill-pdf";
+import { billNodeToPdfBlob, billPdfFilename, blobToBase64, pdfNameSegment, waNumber } from "@/lib/bill-pdf";
 import { formatCurrency } from "@/lib/utils/currency";
 
 const PDF_MIME = "application/pdf";
@@ -37,12 +37,15 @@ export function ShareBillButton({
   customerMobile,
   total,
   pending,
+  other,
 }: {
   billNumber: string;
   businessName: string;
   customerMobile: string | null;
   total: number;
   pending: number;
+  /** Sharing something else than a bill (quotation, receipt, work slip): its name and message. */
+  other?: { name: string; text: string };
 }) {
   const [busy, setBusy] = useState(false);
 
@@ -55,8 +58,8 @@ export function ShareBillButton({
     setBusy(true);
     try {
       const blob = await billNodeToPdfBlob(node);
-      const filename = billPdfFilename(billNumber);
-      const text = message(billNumber, businessName, total, pending);
+      const filename = other ? `${other.name}-${pdfNameSegment(billNumber, "document")}.pdf` : billPdfFilename(billNumber);
+      const text = other?.text ?? message(billNumber, businessName, total, pending);
 
       if (Capacitor.isNativePlatform()) {
         await FileSaver.shareFile({ data: await blobToBase64(blob), filename, mimeType: PDF_MIME, text });
@@ -66,7 +69,7 @@ export function ShareBillButton({
       const file = new File([blob], filename, { type: PDF_MIME });
       if (navigator.canShare?.({ files: [file] })) {
         try {
-          await navigator.share({ files: [file], title: `Bill ${billNumber}`, text });
+          await navigator.share({ files: [file], title: `${other?.name ?? "Bill"} ${billNumber}`, text });
           return;
         } catch (err) {
           // Dismissing the share sheet is not a failure worth reporting.

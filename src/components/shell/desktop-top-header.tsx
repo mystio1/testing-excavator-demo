@@ -12,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { NotificationBell } from "@/components/shell/notification-bell";
+import { DataMenu } from "@/components/shell/data-menu";
 import { useLogout } from "@/lib/use-logout";
 
 type Alert = { level: "warning" | "danger"; message: string; href: string };
@@ -50,6 +51,8 @@ export function DesktopTopHeader({
         <ThemeToggleButton />
 
         <NotificationBell alerts={alerts} />
+
+        <DataMenu />
 
         <DropdownMenu>
           <DropdownMenuTrigger

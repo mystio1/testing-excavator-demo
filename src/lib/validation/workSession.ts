@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isFutureWorkDate, toolField, workDateField } from "@/lib/validation/operatorWorkRequest";
+import { isFutureWorkDate, onMachineField, toolField, workDateField } from "@/lib/validation/operatorWorkRequest";
 
 /** A calendar date typed into an <input type="date"> ("YYYY-MM-DD") or an ISO
  * timestamp. Rejecting anything Date can't parse here means a garbage string is
@@ -26,6 +26,10 @@ export function expectedVersionFromQuery(req: Request): number | undefined {
 const MAX_HOURS = 10_000_000;
 const MAX_LITERS = 100_000;
 
+/** The owner says the meter does not show the last ending reading. Without it a start reading
+ * must follow the last ending one. */
+const meterCorrected = z.boolean().optional();
+
 // operatorId is never supplied here — it's derived server-side from
 // Excavator.currentOperatorId (see startWork in workSessions.ts), since the
 // operator<->machine pairing is set once from the Machine page, not re-picked
@@ -37,6 +41,7 @@ export const startWorkSchema = z.object({
   startDate: dateString("Select a start date"),
   startHourMeter: z.coerce.number().min(0, "Must be 0 or more").max(MAX_HOURS),
   attachment: z.string().trim().optional(),
+  meterCorrected,
 });
 
 export type StartWorkInput = z.infer<typeof startWorkSchema>;
@@ -79,7 +84,7 @@ const endAfterStart = (data: DailyLogRuleInput) =>
   data.startHourMeter == null || data.endHourMeter == null || data.endHourMeter > data.startHourMeter;
 
 export const dailyLogSchema = z
-  .object({ workSessionId: z.string().min(1), ...dailyLogFields })
+  .object({ workSessionId: z.string().min(1), ...dailyLogFields, meterCorrected })
   .refine(hasReadingOrTimes, { message: "Enter either hour meter readings or start/stop time" })
   .refine(endAfterStart, { message: "End hour meter must be greater than start hour meter" });
 
@@ -96,6 +101,7 @@ export const operatorDailyLogSchema = z
 /** Operator "Diesel only" entry: diesel was taken but no work was done. Only
  * litres and a date are required; the tool and a note are optional. */
 export const dieselOnlySchema = z.object({
+  excavatorId: onMachineField,
   dieselLiters: z.coerce.number().positive("Enter the diesel litres (more than 0)").max(MAX_LITERS),
   remainingDieselLiters: z.coerce.number().min(0).max(MAX_LITERS).optional(),
   date: workDateField("Select the diesel date").refine((v) => !isFutureWorkDate(v), "The diesel date can't be in the future"),

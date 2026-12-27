@@ -1,10 +1,15 @@
-import { formatCurrency } from "@/lib/utils/currency";
-import { formatDate } from "@/lib/utils/dates";
-import { amountInWords } from "@/lib/utils/numberToWords";
-import { lineAmountRupees } from "./money-preview";
+import { PaymentQr } from "./payment-qr";
+import { billDay, billMoney, billRows, billTotalRows, billWords, placeOfSupply } from "@/lib/bill-layout";
+import { billDoc } from "@/lib/bill-doc";
+import { ORIGINAL_LOOK, type BillBranding } from "@/lib/bill-themes";
+import type { BillCustomItem } from "@/lib/custom-items";
+import type { DirectTool } from "@/lib/direct-tools";
+import type { TaxLine } from "@/lib/tax";
 import type { BillLetterhead } from "@/lib/services/bills";
+import { DocFrame } from "./doc-frame";
 import { SummarySheet } from "./summary-sheet";
 import type { BillTemplate, SummaryRow } from "./summary-rows";
+import { ThemedDoc } from "./themed-doc";
 
 export type BillPreviewItem = {
   excavatorName: string;
@@ -16,6 +21,10 @@ export type BillPreviewItem = {
   hours: number;
   ratePerHour: number;
   amount: number;
+  /** Hours actually worked, when the machine's minimum hours raised `hours`. */
+  workedHours?: number | null;
+  /** Name of the line's tax, printed when a bill uses more than one. */
+  taxName?: string | null;
 };
 
 export type BillPreviewData = {
@@ -32,6 +41,10 @@ export type BillPreviewData = {
   transportCharges: number;
   fuelCharges: number;
   extraCharges: number;
+  /** true = that charge comes off the total after tax instead of being added. */
+  deductTransport?: boolean;
+  deductFuel?: boolean;
+  deductExtra?: boolean;
   bucketCharge: number;
   breakerCharge: number;
   discount: number;
@@ -39,7 +52,23 @@ export type BillPreviewData = {
   cgst?: number | null;
   sgst?: number | null;
   igst?: number | null;
+  /** What each tax on the bill came to; null on bills made before the tax list. */
+  taxLines?: TaxLine[] | null;
   totalAmount: number;
+  lifecycle?: "DRAFT" | "ISSUED" | "CANCELLED";
+  kind?: "EXCAVATOR" | "TRANSPORT";
+  siteName?: string | null;
+  dueDate?: Date | null;
+  paidAmount?: number;
+  customItems?: BillCustomItem[];
+  roundOff?: number;
+  /** The look; null = the Machine Bill / Daily Summary layout below. */
+  branding?: BillBranding | null;
+  customerState?: string | null;
+  /** From the logged work: hour-meter range and the customer's signature. */
+  workStartMeter?: number;
+  workEndMeter?: number;
+  customerSignature?: { imageUrl: string; signedBy: string; signedAt: Date | null } | null;
   notes?: string | null;
   letterhead: BillLetterhead;
   // Direct bill — a standalone invoice for bucket/breaker hours hired
@@ -57,6 +86,10 @@ export type BillPreviewData = {
   bucketRate?: number | null;
   breakerHours?: number | null;
   breakerRate?: number | null;
+  /** Direct bills: tools other than Bucket / Breaker, and the hour-meter readings. */
+  otherTools?: DirectTool[] | null;
+  startMeter?: number | null;
+  endMeter?: number | null;
   dieselLiters?: number | null;
   dieselPricePerLiter?: number | null;
   dieselAdvance?: number | null;
@@ -65,320 +98,200 @@ export type BillPreviewData = {
   summaryRows?: SummaryRow[] | null;
 };
 
-const cell = "px-2 py-1.5 border border-slate-200";
+/** Six columns, as on the owner's own bill: Bill to spans 1-2, Place of Supply 3-4. */
+const Cols = () => (
+  <colgroup>
+    {[7, 34, 11, 18, 13, 17].map((w, i) => (
+      <col key={i} style={{ width: `${w}%` }} />
+    ))}
+  </colgroup>
+);
+const box = "border border-black px-1.5 py-1.5 print:py-1";
+/** Item rows: black verticals, faint lines between rows. */
+const item = "border-x border-black border-t border-t-slate-300 px-1.5 py-1 print:py-0.5";
 
-export function BillPreview({ bill }: { bill: BillPreviewData }) {
+/** A bill in its chosen look: one of the themes, or the Machine Bill / Daily Summary layout. */
+export function BillPreview({ bill, preview, editLinks }: { bill: BillPreviewData; preview?: boolean; editLinks?: boolean }) {
+  if (bill.branding && bill.branding.themeId !== ORIGINAL_LOOK) {
+    return (
+      <DocFrame>
+        <ThemedDoc doc={billDoc(bill)} branding={bill.branding} preview={preview} editLinks={editLinks} />
+      </DocFrame>
+    );
+  }
+  return <MachineBill bill={bill} />;
+}
+
+/** The "Machine Bill". What it says comes from src/lib/bill-layout.ts, shared with Excel. */
+function MachineBill({ bill }: { bill: BillPreviewData }) {
   const { letterhead: lh } = bill;
   const accent = lh.accentColor || "#0B2B5E";
   const isGst = bill.billType === "GST";
-  const proprietorLine = [
-    lh.ownerName ? `Prop.: ${lh.ownerName}` : "",
-    lh.businessPhone ? `Mob.: ${lh.businessPhone}` : "",
-  ]
-    .filter(Boolean)
-    .join("  |  ");
-
-  const extraCharges = [
-    { label: "Transportation", amount: bill.transportCharges },
-    { label: "Fuel", amount: bill.fuelCharges },
-    { label: "Extra Charges", amount: bill.extraCharges },
-    { label: "Bucket Charge", amount: bill.bucketCharge },
-    { label: "Breaker Charge", amount: bill.breakerCharge },
-  ].filter((c) => c.amount > 0);
-
-  const isDirect = bill.isDirect === true;
-  // Hours x rate rounded to paise, exactly as the server stored the subtotal.
-  const standard = !(bill.template === "DAILY_SUMMARY" && bill.summaryRows?.length);
-  const sites = [...new Set(bill.items.map(i => i.siteName))];
-  const machine = (i: { excavatorName?: string | null; machineNumber?: string | null }) =>
-    [i.excavatorName, i.machineNumber].filter(Boolean).join(" / ");
-  const machines = [...new Set(isDirect ? [machine(bill)] : bill.items.map(machine))];
-  const period = (from: Date, to: Date) => {
-    const start = formatDate(from).padStart(11, "0");
-    const end = formatDate(to).padStart(11, "0");
-    return start === end ? start : start + " - " + end;
-  };
-  const bucketAmount = lineAmountRupees(bill.bucketHours ?? 0, bill.bucketRate ?? 0);
-  const breakerAmount = lineAmountRupees(bill.breakerHours ?? 0, bill.breakerRate ?? 0);
+  const daily = bill.template === "DAILY_SUMMARY" && !!bill.summaryRows?.length;
 
   return (
-    <div className="bill-print-area relative overflow-hidden bg-white text-[#1a1a1a]">
-      {/* Accent bar */}
-      <div className="h-1" style={{ backgroundColor: accent }} />
-
+    <div className="bill-print-area relative overflow-hidden bg-white text-black">
       <div className="bill-print-body p-4 sm:p-8">
-        {/* Header */}
-        <div
-          className="mb-3 flex items-center justify-center gap-3 border-b-4 pb-3 sm:mb-4 sm:pb-4"
-          style={{ borderBottomStyle: "double", borderBottomColor: "#CBD5E1" }}
-        >
-          <div className="flex h-14 w-16 shrink-0 items-center justify-center sm:h-20 sm:w-24">
-            {lh.logoLeftUrl && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={lh.logoLeftUrl} alt="" className="max-h-full max-w-full object-contain" />
-            )}
-          </div>
-          <div className="min-w-0 flex-1 text-center">
-            <p
-              className="text-xl font-extrabold tracking-wide uppercase sm:text-3xl"
-              style={{ color: accent }}
-            >
-              {lh.businessName}
-            </p>
-            {lh.businessTagline && (
-              <p className="mt-0.5 text-[10px] font-bold tracking-[2px] text-slate-500 uppercase sm:text-xs">
-                {lh.businessTagline}
-              </p>
-            )}
-            {proprietorLine && <p className="mt-1 text-[11px] font-medium text-slate-600 sm:text-sm">{proprietorLine}</p>}
-            {lh.businessAddress && <p className="text-[11px] text-slate-500 sm:text-sm">{lh.businessAddress}</p>}
-          </div>
-          <div className="flex h-14 w-16 shrink-0 items-center justify-center sm:h-20 sm:w-24">
-            {lh.logoRightUrl && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={lh.logoRightUrl} alt="" className="max-h-full max-w-full object-contain" />
-            )}
-          </div>
-        </div>
-
-        {/* Customer / Bill info */}
-        <div className="mb-4 grid grid-cols-1 gap-3 text-[13px] sm:grid-cols-2">
-          <table className="w-full border-collapse">
-            <tbody>
-              <InfoRow label="M/s.:" value={bill.customerName} bold accent={accent} />
-              <InfoRow label="Address:" value={bill.customerAddress || "—"} />
-              {bill.showCustomerPhone !== false && (
-                <InfoRow label="Phone:" value={bill.customerMobile || "—"} />
+        {/* Keyboard users can scroll this region on narrow screens (WCAG 2.1.1). */}
+        <div className="w-full overflow-x-auto" tabIndex={0} role="region" aria-label="Bill">
+          <div className="min-w-[600px] border-2 border-black text-[13px]">
+            <div className="flex items-start gap-3 px-3 pt-4 pb-3">
+              {lh.logoLeftUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={lh.logoLeftUrl} alt="" className="max-h-20 max-w-24 shrink-0 object-contain" />
               )}
-              {standard && sites.length > 0 && <InfoRow label="Site:" value={sites.join(", ")} />}
-              {isGst && <InfoRow label="GST No.:" value={bill.buyerGstin || "—"} />}
-            </tbody>
-          </table>
-          <table className="w-full border-collapse">
-            <tbody>
-              <InfoRow label="Bill No.:" value={bill.billNumber} bold accent={accent} />
-              <InfoRow label="Date:" value={formatDate(bill.billDate)} />
-              {standard && <InfoRow label="Machine:" value={machines.join(", ")} />}
-            </tbody>
-          </table>
-        </div>
-
-        {bill.template === "DAILY_SUMMARY" && bill.summaryRows && bill.summaryRows.length > 0 ? (
-          <SummarySheet bill={bill} rows={bill.summaryRows} accent={accent} />
-        ) : (
-          <>
-        {/* Items table */}
-        {/* Keyboard users can scroll this region on narrow screens (WCAG 2.1.1) —
-            a scrollable area must itself be focusable. */}
-        <div className="mb-4 w-full overflow-x-auto" tabIndex={0} role="region" aria-label="Bill items">
-          <table className="w-full min-w-[480px] border-collapse text-[12px]">
-            <thead>
-              <tr style={{ backgroundColor: accent }}>
-                <th className={cell + " w-[16%] text-center font-normal text-white"}>DATE</th>
-                <th className={cell + " w-[43%] text-left font-normal text-white"}>Tool (Bucket / Breaker / Other)</th>
-                <th className={cell + " text-right text-white"}>Hours</th>
-                <th className={cell + " text-right text-white"}>Rate</th>
-                <th className={cell + " text-right text-white"}>Amount</th>
-              </tr>
-            </thead>
-            <tbody>
-              {isDirect ? (
-                <>
-                  {(bill.bucketHours ?? 0) > 0 && (
-                    <tr style={{ backgroundColor: "#F8FAFC" }}>
-                      <td className={cell + " text-center"}>{bill.fromDate && bill.toDate && period(bill.fromDate, bill.toDate)}</td>
-                      <td className={cell + " text-center"}>Bucket</td>
-                      <td className={cell + " text-right tabular-nums"}>{bill.bucketHours}</td>
-                      <td className={cell + " text-right tabular-nums"}>{formatCurrency(bill.bucketRate ?? 0)}</td>
-                      <td className={cell + " text-right font-semibold tabular-nums"}>
-                        {formatCurrency(bucketAmount)}
-                      </td>
-                    </tr>
-                  )}
-                  {(bill.breakerHours ?? 0) > 0 && (
-                    <tr style={{ backgroundColor: "#fff" }}>
-                      <td className={cell + " text-center"}>{bill.fromDate && bill.toDate && period(bill.fromDate, bill.toDate)}</td>
-                      <td className={cell + " text-center"}>Breaker</td>
-                      <td className={cell + " text-right tabular-nums"}>{bill.breakerHours}</td>
-                      <td className={cell + " text-right tabular-nums"}>{formatCurrency(bill.breakerRate ?? 0)}</td>
-                      <td className={cell + " text-right font-semibold tabular-nums"}>
-                        {formatCurrency(breakerAmount)}
-                      </td>
-                    </tr>
-                  )}
-                </>
-              ) : (
-                bill.items.map((item, i) => (
-                  <tr key={i} style={{ backgroundColor: i % 2 === 0 ? "#fff" : "#F8FAFC" }}>
-                    <td className={cell + " text-center"}>{period(item.fromDate, item.toDate)}</td>
-                    <td className={cell + " text-center"}>
-                      {item.attachment || "Other"}
-                      {sites.length > 1 && <span className="block text-[10px]">{item.siteName}</span>}
-                      {machines.length > 1 && <span className="block text-[10px]">{machine(item)}</span>}
-                    </td>
-                    <td className={cell + " text-right tabular-nums"}>{item.hours}</td>
-                    <td className={cell + " text-right tabular-nums"}>{formatCurrency(item.ratePerHour)}</td>
-                    <td className={cell + " text-right font-semibold tabular-nums"}>{formatCurrency(item.amount)}</td>
-                  </tr>
-                ))
+              <div className="min-w-0 flex-1">
+                <p
+                  className="text-center text-4xl leading-tight font-black tracking-wide uppercase italic"
+                  style={{ color: accent, fontFamily: "Georgia, 'Times New Roman', serif" }}
+                >
+                  {lh.businessName}
+                </p>
+                {lh.businessTagline && <p className="text-center text-xs font-semibold">{lh.businessTagline}</p>}
+                {lh.businessAddress && <p className="mt-4 px-4 text-base font-bold">{lh.businessAddress}</p>}
+                <div className="mt-2 flex flex-wrap justify-between gap-x-4 px-4 font-bold">
+                  <span>{isGst && lh.businessGstin ? `GSTIN : ${lh.businessGstin}` : ""}</span>
+                  {lh.businessPhone && <span>Contact : {lh.businessPhone}</span>}
+                </div>
+              </div>
+              {lh.logoRightUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={lh.logoRightUrl} alt="" className="max-h-20 max-w-24 shrink-0 object-contain" />
               )}
+            </div>
 
-              <tr>
-                <td colSpan={4} className={cell + " text-right font-bold"} style={{ color: accent }}>
-                  Sub Total
-                </td>
-                <td className={cell + " text-right font-bold tabular-nums"} style={{ color: accent }}>
-                  {formatCurrency(bill.subtotal)}
-                </td>
-              </tr>
+            {(bill.lifecycle === "DRAFT" || bill.lifecycle === "CANCELLED") && (
+              <p className="pb-1 text-center text-base font-bold text-red-700">{bill.lifecycle}</p>
+            )}
+            <p className="border-t-2 border-black py-1 text-center text-base font-bold">MACHINE BILL</p>
 
-              {extraCharges.map((c) => (
-                <tr key={c.label}>
-                  <td colSpan={4} className={cell + " text-right font-semibold text-[#0B4EA6]"}>
-                    {c.label}
-                  </td>
-                  <td className={cell + " text-right font-bold tabular-nums text-[#0B4EA6]"}>
-                    + {formatCurrency(c.amount)}
-                  </td>
-                </tr>
-              ))}
-
-              {bill.discount > 0 && (
+            <table className="w-full table-fixed border-collapse">
+              <Cols />
+              <tbody>
                 <tr>
-                  <td colSpan={4} className={cell + " text-right font-semibold text-[#A61B1B]"}>
-                    Discount
+                  <td colSpan={2} rowSpan={2} className={box + " align-top"}>
+                    <p className="font-bold">Bill to</p>
+                    <p className="mt-3 font-bold">M/s {bill.customerName}</p>
+                    {bill.customerAddress && <p className="mt-3 whitespace-pre-line">{bill.customerAddress}</p>}
+                    {bill.showCustomerPhone !== false && bill.customerMobile && <p>Mob.: {bill.customerMobile}</p>}
+                    {isGst && <p>GSTIN: {bill.buyerGstin || "—"}</p>}
                   </td>
-                  <td className={cell + " text-right font-bold tabular-nums text-[#A61B1B]"}>
-                    - {formatCurrency(bill.discount)}
+                  <td colSpan={2} rowSpan={2} className={box + " align-top"}>
+                    <p className="font-bold">Place of Supply</p>
+                    <p className="mt-3">M/s {bill.customerName}</p>
+                    <p className="mt-3 whitespace-pre-line">{placeOfSupply(bill)}</p>
                   </td>
+                  <th className="h-10 border border-black text-center text-xs whitespace-nowrap">INVOICE No</th>
+                  <th className={box + " text-center"}>Dated</th>
                 </tr>
-              )}
-
-              {isGst && bill.cgst != null && (
-                <>
-                  <tr>
-                    <td colSpan={4} className={cell + " text-right font-semibold text-[#0B4EA6]"}>
-                      CGST ({(bill.gstPercentage ?? 0) / 2}%)
-                    </td>
-                    <td className={cell + " text-right font-bold tabular-nums text-[#0B4EA6]"}>
-                      + {formatCurrency(bill.cgst)}
-                    </td>
-                  </tr>
-                  <tr>
-                    <td colSpan={4} className={cell + " text-right font-semibold text-[#0B4EA6]"}>
-                      SGST ({(bill.gstPercentage ?? 0) / 2}%)
-                    </td>
-                    <td className={cell + " text-right font-bold tabular-nums text-[#0B4EA6]"}>
-                      + {formatCurrency(bill.sgst ?? 0)}
-                    </td>
-                  </tr>
-                </>
-              )}
-
-              {(bill.dieselAdvance ?? 0) > 0 && (
                 <tr>
-                  <td colSpan={4} className={cell + " text-right font-semibold text-[#A61B1B]"}>
-                    Diesel Advance ({bill.dieselLiters} L &times; {formatCurrency(bill.dieselPricePerLiter ?? 0)})
-                  </td>
-                  <td className={cell + " text-right font-bold tabular-nums text-[#A61B1B]"}>
-                    - {formatCurrency(bill.dieselAdvance ?? 0)}
-                  </td>
+                  <td className={box + " h-20 print:h-16 text-center font-bold break-words"}>{bill.billNumber}</td>
+                  <td className={box + " text-center font-bold"}>{billDay(bill.billDate)}</td>
                 </tr>
-              )}
+              </tbody>
+            </table>
 
-              <tr style={{ backgroundColor: "#F1F1F1" }}>
-                <td colSpan={4} className={cell + " text-right text-[13px] font-extrabold"}>
-                  Grand Total
-                </td>
-                <td className={cell + " text-right text-[13px] font-extrabold tabular-nums"}>
-                  {formatCurrency(bill.totalAmount)}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-          </>
-        )}
-
-        {/* Amount in words */}
-        <div className="mb-4 rounded border border-dashed border-slate-300 bg-slate-50 p-2 text-[12px] text-slate-600">
-          <strong>Amount in Words:</strong>{" "}
-          <span className="capitalize italic">{standard ? <strong>{amountInWords(bill.totalAmount).replace(" Rupees Only", " Only")}</strong> : amountInWords(bill.totalAmount)}</span>
-        </div>
-
-        {/* Bank details + signature — kept together */}
-        <div
-          className="flex flex-col gap-4 border-t-4 pt-3 text-[12px] text-slate-700 sm:flex-row sm:pt-4"
-          style={{ borderTopStyle: "double", borderTopColor: "#CBD5E1" }}
-        >
-          {lh.bankAccount && (
-            <div className="flex-1">
-              <p className="mb-1 text-[12px] font-bold" style={{ color: accent }}>
-                BANK DETAILS
-              </p>
-              <table className="w-full text-[11px]">
+            {daily ? (
+              <div className="border-y border-black p-2">
+                <SummarySheet bill={bill} rows={bill.summaryRows!} accent={accent} />
+              </div>
+            ) : (
+              <table className="w-full table-fixed border-collapse">
+                <Cols />
+                <thead>
+                  <tr>
+                    <th className="border border-black py-3 text-center text-xs whitespace-nowrap">Sr.No.</th>
+                    <th colSpan={2} className={box + " text-center"}>Description</th>
+                    <th className={box + " text-center"}>Total Hours</th>
+                    <th className={box + " text-center"}>RATE</th>
+                    <th className={box + " text-center"}>Amount</th>
+                  </tr>
+                </thead>
                 <tbody>
-                  <BankRow label="Bank Name:" value={lh.bankAccount.bankName} />
-                  <BankRow label="Branch:" value={lh.bankAccount.branch || "—"} />
-                  <BankRow label="Account No:" value={lh.bankAccount.accountNumber} bold />
-                  <BankRow label="IFSC Code:" value={lh.bankAccount.ifsc} bold />
+                  <Gap />
+                  {billRows(bill).map((r, i) => (
+                    <tr key={i} className="break-inside-avoid">
+                      <td className={item + " text-center"}>{r.sr}</td>
+                      <td colSpan={2} className={item + " text-[15px]"}>
+                        {r.text}
+                        {r.note && <span className="block text-[11px]">{r.note}</span>}
+                      </td>
+                      <td className={item + " text-center tabular-nums"}>{r.hours}</td>
+                      <td className={item + " text-right font-bold tabular-nums"}>{r.rate}</td>
+                      <td className={item + " text-right font-bold tabular-nums"}>{r.amount}</td>
+                    </tr>
+                  ))}
+                  <Gap />
+                  {billTotalRows(bill).map((r, i) => (
+                    <tr key={r.label}>
+                      <td className={box} />
+                      <td colSpan={2} className={box + " font-bold"}>{i === 0 ? r.label : ""}</td>
+                      <td colSpan={2} className={box + " text-right font-semibold"}>
+                        {r.label}
+                        {r.detail && <span className="block text-[11px] font-normal">{r.detail}</span>}
+                      </td>
+                      <td className={box + " text-right font-bold tabular-nums"}>{r.value}</td>
+                    </tr>
+                  ))}
+                  <tr>
+                    <td colSpan={5} className={box + " text-center font-bold tracking-wide"}>GRAND TOTAL</td>
+                    <td className={box + " text-right text-sm font-bold tabular-nums"}>{billMoney(bill.totalAmount)}</td>
+                  </tr>
                 </tbody>
               </table>
-            </div>
-          )}
-          <div className="flex flex-col items-start gap-1 sm:min-w-[150px] sm:items-end">
-            <p className="mb-1 text-[12px] font-semibold italic text-slate-700">For {lh.businessName}</p>
-            {lh.signatureUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={lh.signatureUrl} alt="Signature" className="mb-0.5 max-h-12 max-w-[140px] object-contain" />
-            ) : (
-              <div className="h-9" />
             )}
-            <p className="w-[140px] border-t border-slate-500 pt-0.5 text-center text-[11px] font-bold">
-              Authorized Signatory
-            </p>
+
+            <div className="flex break-inside-avoid">
+              <div className="min-w-0 flex-1 p-2">
+                <p>Amount Chargeable (in words)</p>
+                <p className="mt-2 font-bold">₹ {billWords(bill.totalAmount)}</p>
+                {lh.bankAccount && (
+                  <div className="mt-3 text-xs">
+                    <p className="font-bold">Bank Details</p>
+                    <p>
+                      {lh.bankAccount.bankName}
+                      {lh.bankAccount.branch ? `, ${lh.bankAccount.branch}` : ""}
+                    </p>
+                    <p>
+                      A/c No: <strong>{lh.bankAccount.accountNumber}</strong> · IFSC: <strong>{lh.bankAccount.ifsc}</strong>
+                    </p>
+                  </div>
+                )}
+                {lh.paymentQrUrl && (
+                <div className="mt-3">
+                  <PaymentQr src={lh.paymentQrUrl} />
+                </div>
+              )}
+              {bill.notes && <p className="mt-3 text-xs whitespace-pre-line">{bill.notes}</p>}
+              </div>
+              <div className="flex w-[30%] shrink-0 flex-col items-center justify-between gap-2 border-l border-black p-3 text-center font-bold">
+                <p>For- {lh.businessName}</p>
+                {lh.signatureUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={lh.signatureUrl} alt="Signature" className="max-h-16 max-w-[140px] object-contain" />
+                ) : (
+                  <div className="h-14" />
+                )}
+                <p>Authorised Signatory</p>
+              </div>
+            </div>
           </div>
         </div>
-
-        {bill.notes && <p className="mt-3 text-[11px] text-slate-500">{bill.notes}</p>}
-
-        <p className="mt-4 text-center text-[11px] text-slate-500 italic">Thank you for your business!</p>
         {/* Replaces the URL Chrome would otherwise print at the foot of the page
             (see @page in globals.css), and rides along in the shared PDF too. */}
-        <p className="mt-2 text-center text-[10px] text-slate-400">
-          This Bill is Generated By Trackmarg - Excavator Manager
-        </p>
+        <p className="mt-2 text-center text-[10px] text-slate-500">This Bill is Generated By Trackmarg - Excavator Manager</p>
       </div>
     </div>
   );
 }
 
-function InfoRow({
-  label,
-  value,
-  bold,
-  accent,
-}: {
-  label: string;
-  value: string;
-  bold?: boolean;
-  accent?: string;
-}) {
-  return (
-    <tr>
-      <td className="w-[70px] py-0.5 pr-2 font-semibold text-slate-500">{label}</td>
-      <td className={"py-0.5 " + (bold ? "font-bold" : "")} style={bold ? { color: accent } : undefined}>
-        {value}
-      </td>
-    </tr>
-  );
-}
-
-function BankRow({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
-  return (
-    <tr>
-      <td className="w-[100px] py-0.5 font-semibold text-slate-500">{label}</td>
-      <td className={bold ? "py-0.5 font-bold text-slate-900" : "py-0.5"}>{value}</td>
-    </tr>
-  );
-}
+/** An empty line of the items table. */
+const Gap = () => (
+  <tr aria-hidden>
+    <td className={item + " h-6 print:h-4"} />
+    <td colSpan={2} className={item} />
+    <td className={item} />
+    <td className={item} />
+    <td className={item} />
+  </tr>
+);

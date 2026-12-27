@@ -28,6 +28,7 @@ export async function listExcavators(businessId: string) {
         },
         currentOperator: { select: { id: true, name: true } },
         currentSite: { select: { name: true } },
+        monthlyHires: { where: { end: null }, take: 1, select: { id: true } },
         serviceRecords: latestBasic,
       },
     }),
@@ -54,6 +55,7 @@ export async function listExcavators(businessId: string) {
       model: excavator.model,
       currentHourMeter: excavator.currentHourMeter,
       status: excavator.status,
+      monthlyMode: excavator.monthlyHires.length > 0,
       currentCustomer: activeWork?.customer.name ?? null,
       // A running job's site takes priority (it's what's actually happening
       // right now); otherwise fall back to the machine's stable admin-set
@@ -65,6 +67,15 @@ export async function listExcavators(businessId: string) {
     };
   });
 }
+
+/** undefined leaves the saved value alone. */
+const billingFields = (input: EditExcavatorInput) => ({
+  machineType: input.machineType === undefined ? undefined : input.machineType || null,
+  tonnage: input.tonnage,
+  attachments: input.attachments,
+  hourlyRates: input.hourlyRates,
+  minimumHours: input.minimumHours,
+});
 
 export async function createExcavator(
   businessId: string,
@@ -87,6 +98,7 @@ export async function createExcavator(
         startingHourMeter,
         currentHourMeter: startingHourMeter,
         serviceIntervalHrs: input.serviceIntervalHrs ?? null,
+        ...billingFields(input),
       },
     });
     await recordAudit(tx, {
@@ -196,6 +208,7 @@ export async function updateExcavator(
         model: input.model || null,
         purchaseDate: input.purchaseDate ? new Date(input.purchaseDate) : null,
         serviceIntervalHrs: input.serviceIntervalHrs ?? null,
+        ...billingFields(input),
         version: { increment: 1 },
       },
     });

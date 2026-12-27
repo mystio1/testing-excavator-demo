@@ -30,7 +30,7 @@ export function workTotalHours(input: {
     const start = toNum(input.startHourMeter);
     const end = toNum(input.endHourMeter);
     if (start == null || end == null) return null;
-    const hours = calcHoursFromMeter(start, end);
+    const hours = Math.round((calcHoursFromMeter(start, end) - (toNum(input.breakMinutes) ?? 0) / 60) * 100) / 100;
     return hours > 0 ? hours : null;
   }
   const { startTime, stopTime } = input;
@@ -91,7 +91,7 @@ export function WorkTotalHours({
       <span className="text-right">
         <span className="text-lg font-bold tabular-nums">{hours == null ? "—" : formatHours(hours)}</span>
         <span className="block text-xs text-muted-foreground">
-          {mode === "meter" ? "End meter − start meter" : "Stop time − start time − break"}
+          {mode === "meter" ? "End meter − start meter − break" : "Stop time − start time − break"}
         </span>
       </span>
     </div>

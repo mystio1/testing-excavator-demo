@@ -34,11 +34,13 @@ export const GET = withApi("bills.list", async (req) => {
   const filter = searchParams.get("filter");
   const isDirect = filter === "app" ? false : filter === "self" ? true : undefined;
   // Server-side search: covers every bill, not only the page the browser has loaded.
+  const status = searchParams.get("status");
+  const lifecycle = status === "draft" ? "DRAFT" : status === "cancelled" ? "CANCELLED" : status === "issued" ? "ISSUED" : undefined;
   const q = searchParams.get("q")?.trim().slice(0, 100) || undefined;
   const page = parsePagination(req);
 
   const [{ items, nextCursor }, counts] = await Promise.all([
-    listBills(businessId, { customerId, isDirect, q }, page),
+    listBills(businessId, { customerId, isDirect, lifecycle, q }, page),
     countBillsByType(businessId, customerId),
   ]);
 

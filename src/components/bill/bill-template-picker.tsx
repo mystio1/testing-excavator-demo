@@ -9,7 +9,7 @@ import { BILL_TEMPLATES, type BillTemplate } from "./summary-rows";
 
 const SHORT: Record<BillTemplate, string> = { STANDARD: "Standard", DAILY_SUMMARY: "Daily Summary" };
 const HINT: Record<BillTemplate, string> = {
-  STANDARD: "One line per machine / period.",
+  STANDARD: "Overview: total hours of each tool, with the from – to dates.",
   DAILY_SUMMARY: "One row per day: readings, hours × rate, Bucket / Breaker, diesel.",
 };
 

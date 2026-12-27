@@ -9,11 +9,15 @@
 
 const SCOPE = (alias) => `($1::text IS NULL OR ${alias}."businessId" = $1)`;
 
+/** Charges the owner chose to take off the total: untaxed, subtracted after GST. */
+const DEDUCTED = `(CASE WHEN b."deductTransport" THEN b."transportCharges" ELSE 0 END
+    + CASE WHEN b."deductFuel" THEN b."fuelCharges" ELSE 0 END
+    + CASE WHEN b."deductExtra" THEN b."extraCharges" ELSE 0 END)`;
 /** taxable amount of a bill, as the application computes it before GST. */
 const TAXABLE = `(CASE WHEN b."isDirect"
     THEN b."subtotal" + b."transportCharges"
     ELSE b."subtotal" + b."transportCharges" + b."fuelCharges" + b."extraCharges"
-         + b."bucketCharge" + b."breakerCharge" - b."discount" END)`;
+         + b."bucketCharge" + b."breakerCharge" - b."discount" END - ${DEDUCTED})`;
 const TAX = `(COALESCE(b."cgst", 0) + COALESCE(b."sgst", 0) + COALESCE(b."igst", 0))`;
 
 export const CHECKS = [
@@ -47,10 +51,10 @@ export const CHECKS = [
   {
     id: "bill-subtotal-equals-items",
     severity: "error",
-    title: "A normal bill's subtotal equals the sum of its line amounts",
+    title: "A normal bill's subtotal equals the sum of its line amounts and other items",
     sql: `SELECT b.id FROM "Bill" b
           WHERE NOT b."isDirect"
-            AND b."subtotal" <> COALESCE((SELECT SUM(i."amount") FROM "BillItem" i WHERE i."billId" = b.id), 0)
+            AND b."subtotal" <> COALESCE((SELECT SUM(i."amount") FROM "BillItem" i WHERE i."billId" = b.id), 0) + b."customTotal"
             AND ${SCOPE("b")}`,
   },
   {
@@ -63,29 +67,51 @@ export const CHECKS = [
   {
     id: "bill-total-formula",
     severity: "error",
-    title: "totalAmount = taxable amount + GST (- diesel advance on direct bills)",
+    title: "totalAmount = taxable amount + GST - diesel advance - deducted charges + round off",
     sql: `SELECT b.id FROM "Bill" b
-          WHERE b."totalAmount" <> ${TAXABLE} + ${TAX} - (CASE WHEN b."isDirect" THEN COALESCE(b."dieselAdvance", 0) ELSE 0 END)
+          WHERE b."totalAmount" <> ${TAXABLE} + ${TAX} - COALESCE(b."dieselAdvance", 0) - ${DEDUCTED} + b."roundOff"
             AND ${SCOPE("b")}`,
+  },
+  {
+    id: "bill-custom-total",
+    severity: "error",
+    title: "customTotal equals the sum of the other items, each quantity x rate",
+    sql: `SELECT b.id FROM "Bill" b
+          WHERE b."customTotal" <> (SELECT COALESCE(SUM(ROUND((x->>'qty')::numeric * (x->>'rate')::numeric, 2)), 0)
+              FROM jsonb_array_elements(CASE WHEN jsonb_typeof(b."customItems") = 'array' THEN b."customItems" ELSE '[]'::jsonb END) x)
+            AND ${SCOPE("b")}`,
+  },
+  {
+    id: "bill-lifecycle",
+    severity: "error",
+    title: "Only issued bills have payments, and a cancelled bill holds no work records",
+    sql: `SELECT b.id FROM "Bill" b
+          WHERE ${SCOPE("b")} AND (
+            (b.lifecycle <> 'ISSUED' AND EXISTS (SELECT 1 FROM "Payment" p WHERE p."billId" = b.id))
+            OR (b.lifecycle = 'CANCELLED' AND EXISTS (SELECT 1 FROM "BillItem" i WHERE i."billId" = b.id AND i."workSessionId" IS NOT NULL)))`,
   },
   {
     id: "direct-bill-subtotal",
     severity: "error",
-    title: "A direct bill's subtotal equals its bucket + breaker lines",
+    title: "A direct bill's subtotal equals the sum of its tool lines",
     sql: `SELECT b.id FROM "Bill" b
           WHERE b."isDirect"
             AND b."subtotal" <> ROUND(COALESCE(b."bucketHours" * b."bucketRate", 0), 2)
                               + ROUND(COALESCE(b."breakerHours" * b."breakerRate", 0), 2)
+                              + (SELECT COALESCE(SUM(ROUND((x->>'hours')::numeric * (x->>'rate')::numeric, 2)), 0)
+                                 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(b."otherTools") = 'array' THEN b."otherTools" ELSE '[]'::jsonb END) x)
             AND ${SCOPE("b")}`,
   },
   {
     id: "bill-gst-amount",
     severity: "error",
-    title: "GST bills carry CGST+SGST = rate x taxable amount; non-GST bills carry none",
+    title: "GST bills carry CGST+SGST (or IGST) = rate x taxable amount; non-GST bills carry none",
     sql: `SELECT b.id FROM "Bill" b
           WHERE ${SCOPE("b")} AND (
             (b."billType" = 'GST' AND COALESCE(b."gstPercentage", 0) > 0
-              AND COALESCE(b."cgst", 0) + COALESCE(b."sgst", 0) <> ROUND(${TAXABLE} * b."gstPercentage" / 100, 2))
+              AND ${TAX} <> ROUND(${TAXABLE} * b."gstPercentage" / 100, 2))
+            OR (jsonb_typeof(b."taxLines") = 'array'
+              AND ${TAX} <> (SELECT COALESCE(SUM((l->>'tax')::numeric), 0) FROM jsonb_array_elements(b."taxLines") l))
             OR (b."billType" = 'NON_GST' AND ${TAX} <> 0))`,
   },
   {

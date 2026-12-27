@@ -28,6 +28,7 @@ export type ErrorCode =
   | "FORBIDDEN" // 403
   | "CSRF_VALIDATION_FAILED" // 403
   | "ACCOUNT_FROZEN" // 423
+  | "PREMIUM_REQUIRED" // 403 the plan does not include this
   | "NOT_FOUND" // 404
   | "VALIDATION_FAILED" // 422
   | "PAYLOAD_TOO_LARGE" // 413
@@ -47,6 +48,7 @@ const STATUS: Record<ErrorCode, number> = {
   UNAUTHORIZED: 401,
   FORBIDDEN: 403,
   CSRF_VALIDATION_FAILED: 403,
+  PREMIUM_REQUIRED: 403,
   ACCOUNT_FROZEN: 423,
   NOT_FOUND: 404,
   VALIDATION_FAILED: 422,
@@ -74,6 +76,7 @@ export const TITLE: Record<ErrorCode, string> = {
   UNAUTHORIZED: "Authentication required",
   FORBIDDEN: "Forbidden",
   CSRF_VALIDATION_FAILED: "Cross-site request rejected",
+  PREMIUM_REQUIRED: "Premium plan required",
   ACCOUNT_FROZEN: "Account frozen",
   NOT_FOUND: "Not found",
   VALIDATION_FAILED: "Validation failed",

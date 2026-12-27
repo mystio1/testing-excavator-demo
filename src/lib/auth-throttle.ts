@@ -72,25 +72,17 @@ export const exportRules = (businessId: string): RateRule[] => [
   { key: `export-day:${businessId}`, limit: 200, windowMs: DAY },
 ];
 
+/** A restore rewrites every record of the business. */
+export const restoreRules = (businessId: string): RateRule[] => [
+  { key: `restore:${businessId}`, limit: 10, windowMs: HOUR },
+];
+
 export const changePasswordRules = (userId: string): RateRule[] => [
   { key: `pw-change:${userId}`, limit: 5, windowMs: 15 * MINUTE },
   { key: `pw-change-day:${userId}`, limit: 20, windowMs: DAY },
 ];
 
-/** The support password unlocks every business on the platform, so it is the
- * strictest: 3 failures per 15 minutes per IP, plus a platform-wide daily cap
- * that holds even against an attacker rotating IP addresses. No unknown-IP
- * scaling here: failing closed is right for this credential. */
-export const supportLoginRules = (ip: string): RateRule[] => [
-  // ORDER MATTERS: evaluated with stopAtFirstBlock, so an IP that is already
-  // blocked never counts against the platform-wide bucket (otherwise one
-  // anonymous caller could drain it and lock the real support person out).
-  { key: `support-login:ip:${ip}`, limit: 3, windowMs: 15 * MINUTE },
-  // Failed attempts only (a correct login refunds its attempt). 30/day cannot
-  // brute-force a strong password even across many IPs, yet takes ~10 IPs
-  // (3 each) to exhaust rather than one.
-  { key: "support-login:global", limit: 30, windowMs: DAY },
-];
+// The support console's password has its own, stricter lock: src/lib/support-lock.ts.
 
 function waitPhrase(retryAfterSec: number): string {
   if (retryAfterSec <= 60) return "a minute";
@@ -122,27 +114,23 @@ export type Throttle =
   | { allowed: false; retryAfterSec: number; message: string };
 
 /** Consumes every rule (all of them, even after one is exhausted — same as
- * enforceRateLimits) unless `stopAtFirstBlock` is set. Returns a value instead of throwing so it can be used from
+ * enforceRateLimits). Returns a value instead of throwing so it can be used from
  * services and from NextAuth's authorize(), where an ApiHttpError would be
  * swallowed. */
-export async function checkRateLimits(rules: RateRule[], opts?: { stopAtFirstBlock?: boolean }): Promise<Throttle> {
+export async function checkRateLimits(rules: RateRule[]): Promise<Throttle> {
   const startedAt = Date.now();
   let retryAfterSec = 0;
   for (const rule of rules) {
     const result = await consumeRateLimit(rule);
-    if (!result.allowed) {
-      retryAfterSec = Math.max(retryAfterSec, result.retryAfterSec);
-      // Later (broader) rules are not charged for a request an earlier rule already refused.
-      if (opts?.stopAtFirstBlock) break;
-    }
+    if (!result.allowed) retryAfterSec = Math.max(retryAfterSec, result.retryAfterSec);
   }
   if (retryAfterSec > 0) return { allowed: false, retryAfterSec, message: throttleMessage(retryAfterSec) };
   return { allowed: true, refund: () => refundRateLimits(rules, startedAt) };
 }
 
 /** Route-side variant: throws the 429 (with Retry-After) for withApi() to render. */
-export async function enforceAuthLimits(rules: RateRule[], opts?: { stopAtFirstBlock?: boolean }) {
-  const throttle = await checkRateLimits(rules, opts);
+export async function enforceAuthLimits(rules: RateRule[]) {
+  const throttle = await checkRateLimits(rules);
   if (!throttle.allowed) throw rateLimitedError(throttle.retryAfterSec);
   return throttle;
 }

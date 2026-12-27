@@ -21,15 +21,18 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 
+import { MeterCorrectionCheckbox, StartReadingInput } from "@/components/start-reading";
+import { lastReadingFor } from "@/lib/last-reading";
 import { todayLocal } from "@/lib/utils/dates";
+
+const BLANK = { endHourMeter: "", startTime: "", stopTime: "", breakMinutes: "0" };
+
 export function AddDailyLogDialog({
   excavatorId,
-  workSessionId,
-  currentHourMeter,
+  job,
 }: {
   excavatorId: string;
-  workSessionId: string;
-  currentHourMeter: number;
+  job: { id: string; startHourMeter: number; dailyLogs: Parameters<typeof lastReadingFor>[1] };
 }) {
   const { mutate } = useSWRConfig();
   const [mode, setMode] = useState<"meter" | "time">("meter");
@@ -38,19 +41,33 @@ export function AddDailyLogDialog({
   const [toolError, setToolError] = useState<string | null>(null);
   // Mirrored in state only so the total below the readings can be recomputed
   // on every keystroke; the form itself is still the source of what is saved.
-  const [readings, setReadings] = useState({
-    startHourMeter: String(currentHourMeter),
-    endHourMeter: "",
-    startTime: "",
-    stopTime: "",
-    breakMinutes: "0",
-  });
+  const [typed, setTyped] = useState(BLANK);
+  const [date, setDate] = useState(today);
+  // The start is worked out from the readings on every render, never copied when the page
+  // opens: a copy still showed the old reading after a new one was saved.
+  const [corrected, setCorrected] = useState(false);
+  const [typedStart, setTypedStart] = useState<string | null>(null);
+  const last = lastReadingFor(job, job.dailyLogs, date);
+  const readings = { ...typed, startHourMeter: typedStart ?? String(last.reading) };
   const totalHours = workTotalHours({ mode, ...readings });
-  const onReading = (field: keyof typeof readings) => (e: React.ChangeEvent<HTMLInputElement>) =>
-    setReadings((prev) => ({ ...prev, [field]: e.target.value }));
+  const onReading = (field: keyof typeof BLANK) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setTyped((prev) => ({ ...prev, [field]: e.target.value }));
   const { error, pending, run } = useApiForm(async (body: Record<string, unknown>) => {
     await apiFetch(`/api/excavators/${excavatorId}/daily-logs`, { method: "POST", body: JSON.stringify(body) });
   });
+
+  function onOpenChange(next: boolean) {
+    if (next) {
+      setTyped(BLANK);
+      setDate(todayLocal());
+      setCorrected(false);
+      setTypedStart(null);
+      setToolError(null);
+      // A reading may have been added on another phone since this page loaded.
+      void mutate(`/api/excavators/${excavatorId}`);
+    }
+    setOpen(next);
+  }
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -63,7 +80,8 @@ export function AddDailyLogDialog({
       return;
     }
     const ok = await run({
-      workSessionId,
+      workSessionId: job.id,
+      meterCorrected: corrected || undefined,
       date: fd.get("date"),
       startHourMeter: fd.get("startHourMeter") || undefined,
       endHourMeter: fd.get("endHourMeter") || undefined,
@@ -82,7 +100,7 @@ export function AddDailyLogDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger
         data-agent-id="add-reading-trigger"
         render={<Button size="lg" variant="secondary" className="h-12 flex-1 text-base" />}
@@ -99,7 +117,7 @@ export function AddDailyLogDialog({
             <Label htmlFor="date" className="text-base">
               Date
             </Label>
-            <Input id="date" data-agent-id="date" name="date" type="date" defaultValue={today} required className="h-12 text-base" />
+            <Input id="date" data-agent-id="date" name="date" type="date" value={date} onChange={(e) => setDate(e.target.value)} required className="h-12 text-base" />
           </div>
 
           <div className="flex gap-2 rounded-lg bg-muted p-1">
@@ -133,18 +151,15 @@ export function AddDailyLogDialog({
                 <Label htmlFor="startHourMeter" className="text-base">
                   Start Meter
                 </Label>
-                <Input
+                <StartReadingInput
                   id="startHourMeter"
                   // Distinct from Start Work's "startHourMeter" so the assistant
                   // can never type a reading's opening meter into the wrong form.
                   data-agent-id="reading-startHourMeter"
                   name="startHourMeter"
-                  type="number"
-                  step="0.1"
-                  min="0"
+                  locked={!corrected && last.exact}
                   value={readings.startHourMeter}
-                  onChange={onReading("startHourMeter")}
-                  className="h-12 text-base"
+                  onChange={(e) => setTypedStart(e.target.value)}
                 />
               </div>
               <div className="flex flex-col gap-2">
@@ -156,11 +171,21 @@ export function AddDailyLogDialog({
                   data-agent-id="endHourMeter"
                   name="endHourMeter"
                   type="number"
-                  step="0.1"
+                  step="0.01"
                   min="0"
                   value={readings.endHourMeter}
                   onChange={onReading("endHourMeter")}
                   className="h-12 text-base"
+                />
+              </div>
+              <div className="col-span-2 -mt-2 text-sm">
+                <p className="text-muted-foreground">Last ending reading: {last.reading}</p>
+                <MeterCorrectionCheckbox
+                  checked={corrected}
+                  onChange={(v) => {
+                    setCorrected(v);
+                    setTypedStart(null);
+                  }}
                 />
               </div>
             </div>
@@ -194,23 +219,24 @@ export function AddDailyLogDialog({
                   />
                 </div>
               </div>
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="breakMinutes" className="text-base">
-                  Break (Minutes)
-                </Label>
-                <Input
-                  id="breakMinutes"
-                  name="breakMinutes"
-                  type="number"
-                  step="1"
-                  min="0"
-                  value={readings.breakMinutes}
-                  onChange={onReading("breakMinutes")}
-                  className="h-12 text-base"
-                />
-              </div>
             </>
           )}
+
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="breakMinutes" className="text-base">
+              Break (Minutes)
+            </Label>
+            <Input
+              id="breakMinutes"
+              name="breakMinutes"
+              type="number"
+              step="1"
+              min="0"
+              value={readings.breakMinutes}
+              onChange={onReading("breakMinutes")}
+              className="h-12 text-base"
+            />
+          </div>
 
           {/* Right under the readings: the hours the app worked out from them,
               so the total is never something the owner has to add up or save

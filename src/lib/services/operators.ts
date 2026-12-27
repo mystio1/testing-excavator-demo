@@ -99,7 +99,7 @@ export async function getOperatorRankingLast45Days(businessId: string) {
     db.workSession.findMany({
       where: {
         businessId,
-        dailyLogs: { none: {} },
+        dailyLogs: { none: { status: { in: ["APPROVED", "PENDING"] }, kind: "WORK" } },
         OR: [{ startDate: { gte: start, lte: end } }, { endDate: { gte: start, lte: end } }],
       },
       select: { operatorId: true, totalHours: true },

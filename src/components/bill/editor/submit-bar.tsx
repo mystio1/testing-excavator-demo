@@ -22,6 +22,7 @@ export function SubmitBar({
   idleLabel,
   pendingLabel = "Saving...",
   onPreview,
+  onSaveDraft,
 }: {
   mode: "create" | "edit";
   pending: boolean;
@@ -36,6 +37,8 @@ export function SubmitBar({
   pendingLabel?: string;
   /** When given, a "Preview Bill" button sits beside the save button. */
   onPreview?: () => void;
+  /** New bills: keep it as a draft, to check and issue later. */
+  onSaveDraft?: () => void;
 }) {
   const isDesktop = useIsDesktop();
   const keyboardOpen = useKeyboardOpen();
@@ -71,6 +74,12 @@ export function SubmitBar({
           </Button>
         )}
       </div>
+
+      {onSaveDraft && (
+        <Button type="button" variant="secondary" size="lg" className="h-12 text-base" disabled={pending || blocker !== null} onClick={onSaveDraft}>
+          Save as Draft
+        </Button>
+      )}
 
       {isDesktop ? (
         <>
@@ -115,10 +124,10 @@ export function SubmitBar({
                 {blocker}
               </p>
             )}
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 max-[430px]:gap-2">
               <div className="min-w-0 flex-1">
                 <p className="text-xs leading-none text-muted-foreground">Total</p>
-                <p className="truncate text-lg leading-tight font-bold tabular-nums">{formatCurrency(total)}</p>
+                <p className="truncate text-lg leading-tight font-bold max-[430px]:text-base tabular-nums">{formatCurrency(total)}</p>
               </div>
               {onPreview && (
                 <Button
@@ -131,13 +140,14 @@ export function SubmitBar({
                   aria-label="Preview Bill"
                 >
                   <Eye className="size-4" />
-                  Preview
+                  {/* On a narrow phone the total needs the room. */}
+                  <span className="max-[430px]:hidden">Preview</span>
                 </Button>
               )}
               <Button
                 type="submit"
                 size="lg"
-                className="h-12 shrink-0 px-5 text-base"
+                className="h-12 shrink-0 px-5 text-base max-[430px]:px-3"
                 disabled={pending || blocker !== null}
                 aria-describedby={blocker ? hintId : undefined}
               >

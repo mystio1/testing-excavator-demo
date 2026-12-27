@@ -95,6 +95,9 @@ const nextConfig: NextConfig = {
   images: {
     unoptimized: true,
   },
+  // Bodies above this are cut short (default 10 MB) before a route sees them, which would break
+  // restoring a large backup. Keep it above BACKUP_MAX_BYTES (src/lib/backup-file.ts).
+  experimental: { proxyClientMaxBodySize: "51mb" },
 };
 
 export default nextConfig;

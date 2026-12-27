@@ -88,7 +88,7 @@ export function buildInventory(root = ".") {
         tenant,
         publicReason: PUBLIC_ROUTES[`${rel} ${method}`] ?? null,
         // Login routes throttle inside Auth.js's authorize() (signIn -> authenticateOwner/Operator).
-        rateLimited: /enforceAuthLimits|enforceRateLimits|checkRateLimits|signIn\(|requestOperatorJoin/.test(body),
+        rateLimited: /enforceAuthLimits|enforceRateLimits|checkRateLimits|trySupportPassword|signIn\(|requestOperatorJoin/.test(body),
         idempotent: /runIdempotent\(/.test(body),
         versioned:
           /expectedVersion/.test(body) ||

@@ -1,12 +1,15 @@
 "use client";
 
+import { useEffect, useMemo } from "react";
 import useSWR from "swr";
-import { swrFetcher } from "@/lib/api-client";
+import { CloudOff } from "lucide-react";
+import { withOutbox, type HomeData } from "@/lib/operator-home";
+import { isOffline, parseSnapshot, readSnapshot, saveSnapshot } from "@/lib/operator-outbox";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { formatDate, formatDateTime } from "@/lib/utils/dates";
 import { formatHours } from "@/lib/utils/hours";
-import { ot, type OperatorLang } from "@/lib/i18n/operator";
+import { ot } from "@/lib/i18n/operator";
 import { ExcavatorLogo } from "@/components/excavator-logo";
 import { usePageTitle } from "@/components/page-title";
 import { SubmitReadingDialog } from "../submit-reading-dialog";
@@ -14,64 +17,25 @@ import { StartWorkDialog } from "../start-work-dialog";
 import { EndWorkDialog } from "../end-work-dialog";
 import { EditWorkDialog } from "../edit-work-dialog";
 import { DieselOnlyDialog } from "../diesel-only-dialog";
+import { MonthlyReadingCard } from "../monthly-reading-card";
 import { OperatorLanguageSwitcher } from "../operator-language-switcher";
-
-type DailyLog = {
-  id: string;
-  date: Date;
-  hoursWorked: number;
-  status: string;
-  /** "ADMIN" when the owner entered the reading, "OPERATOR" when this operator did. */
-  source?: string;
-  kind?: "WORK" | "DIESEL_ONLY";
-  dieselLiters?: number | null;
-  createdAt?: Date;
-};
-type WorkRequest = {
-  id: string;
-  /** "ADMIN" when the owner entered the job rather than this operator. */
-  source?: string;
-  status: string;
-  startDate: Date;
-  startHourMeter: number;
-  endDate: Date | null;
-  endHourMeter: number | null;
-  siteName: string | null;
-  attachment: string | null;
-  dieselLiters: number | null;
-  dieselDate: Date | null;
-  notes: string | null;
-  rejectionNote: string | null;
-  createdAt?: Date;
-  /** When the operator submitted (the work dates above are when it was DONE). */
-  submittedAt?: Date | null;
-};
-type Excavator = {
-  id: string;
-  name: string;
-  machineNumber: string | null;
-  currentHourMeter: number;
-  currentSite: { name: string } | null;
-};
-type ActiveSession = {
-  id: string;
-  customer: { name: string };
-  site: { name: string };
-  dailyLogs: DailyLog[];
-};
-type HomeData = {
-  operatorLang: OperatorLang;
-  excavator: Excavator | null;
-  activeSession: ActiveSession | null;
-  openRequests: WorkRequest[];
-  recentRequests: WorkRequest[];
-  /** End meter from the most recent non-rejected daily log (pending included).
-   * Use this as the default start reading for a new daily log submission. */
-  latestEndMeter: number;
-};
+import { useOperatorOffline } from "../offline-provider";
+import { operatorFetcher } from "../operator-fetcher";
+import { OutboxCard } from "../outbox-card";
 
 export default function OperatorHomePage() {
-  const { data } = useSWR<HomeData>("/api/operator/home", swrFetcher);
+  const { data: live, error } = useSWR<HomeData>("/api/operator/home", operatorFetcher);
+  const { operatorId, items, settling } = useOperatorOffline();
+  useEffect(() => {
+    if (live) saveSnapshot(operatorId, { home: live });
+  }, [live, operatorId]);
+  const offline = !!error && isOffline(error);
+  // What the server said last, plus the work still on this phone.
+  const data = useMemo(() => {
+    const saved = offline ? parseSnapshot<unknown, HomeData>(readSnapshot()) : null;
+    const home = live ?? (saved?.operatorId === operatorId ? saved.home : undefined);
+    return home && withOutbox(home, [...settling, ...items]);
+  }, [live, offline, operatorId, settling, items]);
   usePageTitle(data?.excavator?.name);
 
   if (!data) {
@@ -84,8 +48,18 @@ export default function OperatorHomePage() {
     );
   }
 
-  const { operatorLang: lang, excavator, activeSession, openRequests, recentRequests, latestEndMeter } = data;
+  const { operatorLang: lang, excavator, activeSession, openRequests, recentRequests, latestEndMeter, monthlyReading } = data;
   const t = (key: string, vars?: Record<string, string | number>) => ot(lang, key, vars);
+
+  const waitingBadge = {
+    label: (
+      <>
+        <CloudOff className="size-3" />
+        {t(items[0]?.refused ? "offline.notSent" : "offline.waiting")}
+      </>
+    ),
+    className: "bg-idle text-idle-foreground",
+  };
 
   const LOG_STATUS_BADGE: Record<string, { label: string; className: string }> = {
     APPROVED: { label: t("status.approved"), className: "bg-working text-working-foreground" },
@@ -104,6 +78,7 @@ export default function OperatorHomePage() {
     return (
       <div className="flex flex-col gap-3 p-4">
         <OperatorLanguageSwitcher lang={lang} />
+        <OutboxCard lang={lang} />
         <Card>
           <CardContent className="py-10 text-center text-muted-foreground">
             <h1>{t("home.notAssigned")}</h1>
@@ -119,6 +94,7 @@ export default function OperatorHomePage() {
     return (
       <div className="flex flex-col gap-4 p-4">
         <OperatorLanguageSwitcher lang={lang} />
+        <OutboxCard lang={lang} />
         <Card>
           <CardContent className="flex flex-col gap-2">
             <h1 className="text-lg font-bold">
@@ -135,8 +111,9 @@ export default function OperatorHomePage() {
           </CardContent>
         </Card>
 
-        <SubmitReadingDialog workSessionId={activeSession.id} currentHourMeter={latestEndMeter ?? excavator.currentHourMeter} lang={lang} />
-        <DieselOnlyDialog lang={lang} />
+        {monthlyReading && <MonthlyReadingCard due={monthlyReading} lang={lang} />}
+        <SubmitReadingDialog job={activeSession} lang={lang} />
+        <DieselOnlyDialog excavatorId={excavator.id} lang={lang} />
 
         <div className="flex flex-col gap-2">
           <p className="text-sm font-semibold text-muted-foreground">{t("home.recentReadings")}</p>
@@ -150,7 +127,9 @@ export default function OperatorHomePage() {
             // wait on, so it is marked by who added it rather than by a status
             // the operator cannot act on.
             const badge =
-              log.source === "ADMIN"
+              log.waiting
+                ? waitingBadge
+                : log.source === "ADMIN"
                 ? { label: "ADMIN", className: "bg-purple text-purple-foreground" }
                 : (LOG_STATUS_BADGE[log.status] ?? LOG_STATUS_BADGE.APPROVED);
             return (
@@ -186,6 +165,7 @@ export default function OperatorHomePage() {
   return (
     <div className="flex flex-col gap-4 p-4">
       <OperatorLanguageSwitcher lang={lang} />
+      <OutboxCard lang={lang} />
       <Card>
         <CardContent className="flex flex-col gap-2">
           <h1 className="text-lg font-bold">
@@ -199,15 +179,18 @@ export default function OperatorHomePage() {
         </CardContent>
       </Card>
 
+      {monthlyReading && <MonthlyReadingCard due={monthlyReading} lang={lang} />}
+
       {/* Hide Start Work when an active job is already running (the End Work button is on the job card). */}
       {!openRequests.some((r) => r.status === "ACTIVE") && (
         <>
           <StartWorkDialog
-            currentHourMeter={excavator.currentHourMeter}
+            excavatorId={excavator.id}
+            currentHourMeter={latestEndMeter}
             currentSiteName={excavator.currentSite?.name ?? null}
             lang={lang}
           />
-          <DieselOnlyDialog lang={lang} />
+          <DieselOnlyDialog excavatorId={excavator.id} lang={lang} />
         </>
       )}
 
@@ -216,14 +199,14 @@ export default function OperatorHomePage() {
       )}
 
       {openRequests.map((req) => {
-        const badge = REQUEST_STATUS_BADGE[req.status] ?? REQUEST_STATUS_BADGE.ACTIVE;
+        const badge = req.waiting ? waitingBadge : (REQUEST_STATUS_BADGE[req.status] ?? REQUEST_STATUS_BADGE.ACTIVE);
         return (
           <Card key={req.id}>
             <CardContent className="flex flex-col gap-2">
               <div className="flex items-center justify-between">
                 <p className="font-semibold">
                   {req.status === "ACTIVE" && t("home.youStarted")}
-                  {req.status === "PENDING" && t("home.waitingApproval")}
+                  {req.status === "PENDING" && t(req.waiting ? "offline.endSaved" : "home.waitingApproval")}
                   {req.status === "REJECTED" && t("home.sentBack")}
                 </p>
                 <Badge className={badge.className}>{badge.label}</Badge>
@@ -274,7 +257,7 @@ export default function OperatorHomePage() {
                 )}
                 {(req.submittedAt ?? req.createdAt) && (
                   <>
-                    <span className="text-muted-foreground">{t("home.submitted")}</span>
+                    <span className="text-muted-foreground">{t(req.waiting ? "offline.savedAt" : "home.submitted")}</span>
                     <span className="text-right font-semibold">
                       {formatDateTime((req.submittedAt ?? req.createdAt) as Date)}
                     </span>
@@ -283,7 +266,7 @@ export default function OperatorHomePage() {
               </div>
 
               <div className="flex gap-2 pt-1">
-                {(req.status === "ACTIVE" || req.status === "PENDING") && (
+                {(req.status === "ACTIVE" || req.status === "PENDING") && !req.waiting && (
                   <EditWorkDialog
                     requestId={req.id}
                     status={req.status}
@@ -307,6 +290,9 @@ export default function OperatorHomePage() {
                       currentHourMeter={excavator.currentHourMeter}
                       startDate={req.startDate}
                       attachment={req.attachment}
+                      dieselLiters={req.dieselLiters}
+                      dieselDate={req.dieselDate}
+                      notes={req.notes}
                       lang={lang}
                     />
                   </div>
@@ -320,7 +306,10 @@ export default function OperatorHomePage() {
                       startDate={req.startDate}
                       endDate={req.endDate}
                       attachment={req.attachment}
-                      triggerLabel={t("edit.resubmit")}
+                      dieselLiters={req.dieselLiters}
+                      dieselDate={req.dieselDate}
+                      notes={req.notes}
+                      resubmitting
                       lang={lang}
                     />
                   </div>

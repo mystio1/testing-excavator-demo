@@ -95,7 +95,7 @@ describe("existing records are not stranded", () => {
         billDate: day,
         billNumber: bill.billNumber,
         billType: "NON_GST",
-        items: [{ id: items[0].id, excavatorId: t.excavatorId, siteName: "S", fromDate: day, toDate: day, hours: 3, ratePerHour: 1000 }],
+        items: [{ attachment: "Bucket", id: items[0].id, excavatorId: t.excavatorId, siteName: "S", fromDate: day, toDate: day, hours: 3, ratePerHour: 1000 }],
       });
 
     ok(await archiveCustomer(t.businessId, t.actor, live.id));
@@ -131,7 +131,7 @@ describe("a removed bank account cannot be put on a bill", () => {
       billNumber: bill.billNumber,
       billType: "NON_GST",
       bankAccountId: acct.id,
-      items: [{ id: items[0].id, excavatorId: t.excavatorId, siteName: "S", fromDate: day, toDate: day, hours: 10, ratePerHour: 1000 }],
+      items: [{ attachment: "Bucket", id: items[0].id, excavatorId: t.excavatorId, siteName: "S", fromDate: day, toDate: day, hours: 10, ratePerHour: 1000 }],
     });
     expect(failed(await updateBill(t.businessId, t.actor, bill.id, switchTo)).code).toBe("CONFLICT");
   });

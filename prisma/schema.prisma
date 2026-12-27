@@ -17,6 +17,20 @@ datasource db {
 // ---------------------------------------------------------------------------
 
 model Business {
+  // Support-console-managed ("free" | "premium"): no owner-facing API can change it (see lib/bill-themes.ts).
+  plan         String  @default("free")
+  // Look of new bills (BillBranding in lib/bill-themes.ts); null = the layout used before themes.
+  billBranding Json?
+  // Seller's state, UPI id and terms printed on bills. The state decides CGST+SGST or IGST.
+  state        String?
+  upiId        String?
+  billTerms    String?
+  // The business's own payment QR picture (data: URI) and which new bills print it by default.
+  paymentQrUrl String?
+  qrOnGst      Boolean @default(false)
+  qrOnNonGst   Boolean @default(false)
+  quotations      Quotation[]
+  workAttachments WorkAttachment[]
   id                           String                @id @default(cuid())
   operatorJoinRequests         OperatorJoinRequest[]
   name                         String
@@ -93,6 +107,7 @@ model Business {
   serviceItems          ServiceItem[]
   excavatorExpenses     ExcavatorExpense[]
   bankAccounts          BankAccount[]
+  taxRates              TaxRate[]
   bills                 Bill[]
   billNumberSequences   BillNumberSequence[]
   payments              Payment[]
@@ -228,10 +243,42 @@ model MonthlyHire {
   contact String?
   start DateTime @db.Date
   end DateTime? @db.Date
+  startMeter Float? // hour meter when the hire began; null on hires made before month-end readings
+  hourLimit Float? // hours included in each hire month; null = no limit
+  extraRate Decimal? @db.Decimal(12, 2) // suggested price of an hour above the limit
+  readings MonthlyReading[]
   @@index([businessId, excavatorId])
 }
 
+/// The hour meter at the end of one hire month, entered once by the owner or the machine's operator.
+/// A record only: it never moves the machine's own hour meter.
+model MonthlyReading {
+  id String @id @default(cuid())
+  businessId String
+  hireId String
+  hire MonthlyHire @relation(fields: [hireId], references: [id], onDelete: Cascade)
+  periodStart DateTime @db.Date
+  periodEnd DateTime @db.Date
+  startMeter Float?
+  endMeter Float
+  hours Float? // null when the reading at the start of the month is unknown
+  hourLimit Float? // the limit in force when the reading was entered
+  extraHours Float @default(0)
+  extraDecision String? // PENDING | CHARGED | WAIVED; null = within the limit
+  extraAmount Decimal? @db.Decimal(14, 2) // set only when CHARGED; counted as revenue on periodEnd
+  enteredByType String // OWNER | OPERATOR | SUPPORT
+  enteredByName String
+  createdAt DateTime @default(now())
+  @@unique([hireId, periodStart])
+  @@index([businessId, extraDecision])
+}
+
 model Excavator {
+  machineType  String?
+  tonnage      Decimal? @db.Decimal(6, 2)
+  attachments  Json? // string[]: the tools this machine has
+  hourlyRates  Json? // {tool: rupees per hour}, used when the site has no rate
+  minimumHours Decimal? @db.Decimal(4, 2) // least hours billed per working day
   monthlyHires MonthlyHire[]
   id                 String    @id @default(cuid())
   version            Int       @default(0) // optimistic concurrency: bumped on every update
@@ -345,6 +392,9 @@ model SiteRateHistory {
 }
 
 model Customer {
+  state            String? // with Business.state, decides CGST+SGST or IGST
+  paymentTermsDays Int? // days after the bill date that payment is due
+  quotations       Quotation[]
   sites       Site[]
   id          String   @id @default(cuid())
   version     Int      @default(0) // optimistic concurrency: bumped on every update
@@ -460,6 +510,12 @@ model OperatorLeave {
 // totalHours is the sum of its DailyWorkLog rows, recomputed on every log
 // add/edit/delete — never hand-entered.
 model WorkSession {
+  overtimeHours Decimal? @db.Decimal(8, 2)
+  dieselBy      String? // "OWNER" | "CUSTOMER"
+  // Set when the customer signed: the record is locked until the signature is removed.
+  signedBy      String?
+  signedAt      DateTime?
+  files         WorkAttachment[]
   id             String    @id @default(cuid())
   version        Int       @default(0) // optimistic concurrency: bumped on every update
   businessId     String
@@ -679,6 +735,7 @@ model ServiceItem {
 }
 
 model ServiceRecord {
+  version Int @default(0) // optimistic concurrency: bumped on every update
   @@index([excavatorId, serviceType, createdAt])
   id                 String   @id @default(cuid())
   businessId         String
@@ -747,6 +804,32 @@ model ExcavatorExpense {
 // Billing (schema only this session — no UI yet)
 // ---------------------------------------------------------------------------
 
+// The GST tax list (Settings > GST Tax List). kind: EXEMPT | CGST | SGST | IGST |
+// GROUP; a GROUP is one CGST rate + one SGST rate of the same size. Built-in
+// rows have fixed ids (builtInTaxId in src/lib/tax.ts) so seeding can repeat.
+model TaxRate {
+  id         String   @id @default(cuid())
+  version    Int      @default(0) // optimistic concurrency: bumped on every update
+  businessId String
+  name       String
+  kind       String
+  rate       Decimal  @db.Decimal(6, 3)
+  cgstTaxId  String?
+  sgstTaxId  String?
+  isBuiltIn  Boolean  @default(false)
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  business     Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  cgstTax      TaxRate?  @relation("GroupCgst", fields: [cgstTaxId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  sgstTax      TaxRate?  @relation("GroupSgst", fields: [sgstTaxId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  cgstOfGroups TaxRate[] @relation("GroupCgst")
+  sgstOfGroups TaxRate[] @relation("GroupSgst")
+
+  @@unique([businessId, name])
+}
+
 // type: "GST" | "NON_GST" — one counter per business+type so bill numbers
 // (e.g. NG-0059) generate atomically without the owner tracking them.
 model BillNumberSequence {
@@ -766,6 +849,26 @@ model BillNumberSequence {
 // lists don't need to sum payments on every read; Payment rows remain the
 // source of truth.
 model Bill {
+  // DRAFT (no number, money or reports yet) | ISSUED | CANCELLED (keeps its number, counts nowhere).
+  // Separate from `status`, which is only about payment.
+  lifecycle    String    @default("ISSUED")
+  kind         String    @default("EXCAVATOR") // | "TRANSPORT"
+  issuedAt     DateTime?
+  cancelledAt  DateTime?
+  cancelReason String?
+  dueDate      DateTime?
+  // Lines that are not machine hours (BillCustomItem[] in lib/custom-items.ts); customTotal is their
+  // sum and is part of subtotal.
+  customItems  Json?
+  customTotal  Decimal   @default(0) @db.Decimal(14, 2)
+  // roundOff is what rounding to a whole rupee added to (or took off) totalAmount.
+  roundToRupee Boolean   @default(false)
+  roundOff     Decimal   @default(0) @db.Decimal(4, 2)
+  // Copy of the look at creation; null = the layout used before themes.
+  branding     Json?
+  siteName     String? // printed when the bill has no machine rows
+  quotation    Quotation?
+  @@index([businessId, lifecycle])
   id                  String    @id @default(cuid())
   version             Int       @default(0) // optimistic concurrency: bumped on every update
   businessId          String
@@ -778,6 +881,10 @@ model Bill {
   transportCharges    Decimal   @default(0) @db.Decimal(14, 2)
   fuelCharges         Decimal   @default(0) @db.Decimal(14, 2)
   extraCharges        Decimal   @default(0) @db.Decimal(14, 2)
+  // true = the charge comes off the total after tax instead of being added.
+  deductTransport     Boolean   @default(false)
+  deductFuel          Boolean   @default(false)
+  deductExtra         Boolean   @default(false)
   bucketCharge        Decimal   @default(0) @db.Decimal(14, 2)
   breakerCharge       Decimal   @default(0) @db.Decimal(14, 2)
   discount            Decimal   @default(0) @db.Decimal(14, 2)
@@ -785,6 +892,12 @@ model Bill {
   cgst                Decimal?  @db.Decimal(14, 2)
   sgst                Decimal?  @db.Decimal(14, 2)
   igst                Decimal?  @db.Decimal(14, 2)
+  // Copies of the taxes used (TaxLine[] / TaxSnapshot in src/lib/tax.ts), so a
+  // later change to the tax list never alters this bill. taxLines is null on
+  // non-GST bills and on GST bills made before the tax list, which only have
+  // gstPercentage. gstPercentage is null when a bill uses more than one rate.
+  taxLines            Json?
+  chargesTax          Json?
   buyerGstin          String?
   totalAmount         Decimal   @db.Decimal(14, 2)
   paidAmount          Decimal   @default(0) @db.Decimal(14, 2)
@@ -794,6 +907,7 @@ model Bill {
   // customer's phone number is printed on this bill — frozen like the rest
   // of the letterhead so toggling it later never rewrites past bills.
   showCustomerPhone   Boolean   @default(true)
+  showQr              Boolean   @default(false) // print the payment QR; its picture is in letterhead
   // Direct bill — a standalone invoice for bucket/breaker attachment hours
   // hired directly (no logged WorkSessions), entered by hand instead of
   // picked from work history. isDirect distinguishes it from the normal
@@ -812,6 +926,9 @@ model Bill {
   bucketRate          Decimal?  @db.Decimal(14, 2)
   breakerHours        Decimal?  @db.Decimal(10, 2)
   breakerRate         Decimal?  @db.Decimal(14, 2)
+  otherTools          Json? // other tools: [{name, hours, rate}], see src/lib/direct-tools.ts
+  startMeter          Decimal?  @db.Decimal(10, 2) // printed hour-meter readings
+  endMeter            Decimal?  @db.Decimal(10, 2)
   dieselLiters        Decimal?  @db.Decimal(10, 2)
   dieselPricePerLiter Decimal?  @db.Decimal(14, 2)
   dieselAdvance       Decimal?  @db.Decimal(14, 2)
@@ -839,6 +956,7 @@ model Bill {
 // Links a bill line back to the underlying work so billed hours are never
 // double-counted on a later bill.
 model BillItem {
+  workedHours   Decimal? @db.Decimal(10, 2) // set when minimum hours raised `hours` above the hours worked
   id            String   @id @default(cuid())
   billId        String
   excavatorId   String
@@ -850,6 +968,7 @@ model BillItem {
   hours         Decimal  @db.Decimal(10, 2)
   ratePerHour   Decimal  @db.Decimal(14, 2)
   amount        Decimal  @db.Decimal(14, 2)
+  tax           Json? // copy of this line's tax (null = none)
 
   bill        Bill         @relation(fields: [billId], references: [id], onDelete: Cascade)
   excavator   Excavator    @relation(fields: [excavatorId], references: [id], onDelete: Restrict)
@@ -865,6 +984,7 @@ model BillItem {
 }
 
 model Payment {
+  reference  String?
   id         String   @id @default(cuid())
   version    Int      @default(0) // optimistic concurrency: bumped on every update
   businessId String
@@ -1100,4 +1220,58 @@ model PurgeNotice {
   code String
   completedAt DateTime @default(now())
   @@index([completedAt])
+}
+
+// A photo or the customer's signature on a work record. A separate table so lists never load the images.
+model WorkAttachment {
+  id            String   @id @default(cuid())
+  businessId    String
+  workSessionId String
+  kind          String // "PHOTO" | "SIGNATURE" (at most one signature: partial unique index in the migration)
+  dataUrl       String
+  createdAt     DateTime @default(now())
+
+  business    Business    @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  workSession WorkSession @relation(fields: [workSessionId], references: [id], onDelete: Cascade)
+
+  @@index([businessId])
+  @@index([workSessionId])
+}
+
+model Quotation {
+  id              String    @id @default(cuid())
+  version         Int       @default(0)
+  businessId      String
+  customerId      String
+  number          String
+  kind            String    @default("EXCAVATOR")
+  siteName        String?
+  date            DateTime
+  validUntil      DateTime?
+  status          String    @default("DRAFT") // DRAFT | SENT | ACCEPTED | REJECTED | CONVERTED
+  billType        String    @default("NON_GST")
+  items           Json // BillCustomItem[]
+  subtotal        Decimal   @db.Decimal(14, 2)
+  discount        Decimal   @default(0) @db.Decimal(14, 2)
+  cgst            Decimal?  @db.Decimal(14, 2)
+  sgst            Decimal?  @db.Decimal(14, 2)
+  igst            Decimal?  @db.Decimal(14, 2)
+  taxLines        Json?
+  taxSnapshot     Json? // the one tax of the quotation
+  roundToRupee    Boolean   @default(false)
+  roundOff        Decimal   @default(0) @db.Decimal(4, 2)
+  totalAmount     Decimal   @db.Decimal(14, 2)
+  notes           String?
+  letterhead      Json
+  branding        Json?
+  convertedBillId String?   @unique
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  business      Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  customer      Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  convertedBill Bill?    @relation(fields: [convertedBillId], references: [id], onDelete: SetNull)
+
+  @@unique([businessId, number])
+  @@index([customerId])
 }

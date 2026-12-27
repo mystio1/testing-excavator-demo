@@ -34,6 +34,10 @@ export const IDEMPOTENCY_HEADER = "idempotency-key";
 const KEY_RE = /^[A-Za-z0-9_.:-]{8,128}$/;
 const TTL_MS = 48 * 60 * 60 * 1000;
 
+/** For work entered on an operator's phone: it may be out of network for days between a lost
+ * answer and the next try. */
+export const OPERATOR_ENTRY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
 export type IdempotentSuccess = {
   ok: true;
   /** HTTP status of the success response (201 for creates). */
@@ -71,6 +75,8 @@ export async function runIdempotent(
     operation: string;
     /** The validated request payload — hashed to detect key reuse with a different body. */
     payload: unknown;
+    /** How long a retry is recognised (48 hours unless given). */
+    ttlMs?: number;
   },
   work: (tx: Prisma.TransactionClient) => Promise<IdempotentSuccess | IdempotentFailure>,
 ): Promise<NextResponse> {
@@ -92,7 +98,7 @@ export async function runIdempotent(
               ("id", "businessId", "key", "operation", "actorId", "requestHash", "responseStatus", "responseBody", "expiresAt")
             VALUES
               (${randomUUID()}, ${opts.businessId}, ${rawKey}, ${opts.operation}, ${opts.actorId}, ${requestHash},
-               0, '{}'::jsonb, ${new Date(Date.now() + TTL_MS)})
+               0, '{}'::jsonb, ${new Date(Date.now() + (opts.ttlMs ?? TTL_MS))})
             ON CONFLICT ("businessId", "key") DO NOTHING
             RETURNING "id"`;
 

@@ -14,6 +14,12 @@ export const addExcavatorSchema = z.object({
   model: z.string().trim().optional(),
   purchaseDate: optionalDate,
   startingHourMeter: z.coerce.number().min(0, "Must be 0 or more").max(10_000_000),
+  // Billing details. Left out by an app that does not know them: an edit keeps what is saved.
+  machineType: z.string().trim().max(60, "Machine type is too long").optional(),
+  tonnage: z.number().min(0).max(1000, "That tonnage looks wrong").nullable().optional(),
+  attachments: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+  hourlyRates: z.record(z.string().trim().min(1).max(60), z.number().min(0).max(100_000_000)).optional(),
+  minimumHours: z.number().min(0).max(24, "Minimum hours a day can't be more than 24").nullable().optional(),
   serviceIntervalHrs: z.coerce.number().min(1, "Must be greater than 0").max(100_000).optional(),
 });
 

@@ -1,4 +1,5 @@
 import { requireOperatorApi } from "@/lib/api-auth";
+import { getDueReading } from "@/lib/services/monthly";
 import { getOperatorPortalState } from "@/lib/services/workSessions";
 import {
   listOpenOperatorRequests,
@@ -18,8 +19,9 @@ export const GET = withApi("operator.home", async () => {
   const { businessId, operatorId, operatorLang } = auth.session;
 
   const { excavator, activeSession, latestEndMeter } = await getOperatorPortalState(operatorId, businessId);
+  const monthlyReading = excavator ? await getDueReading(businessId, excavator.id) : null;
   if (!excavator || activeSession) {
-    return json({ operatorLang, excavator, activeSession, latestEndMeter, openRequests: [], recentRequests: [] });
+    return json({ operatorLang, excavator, activeSession, latestEndMeter, monthlyReading, openRequests: [], recentRequests: [] });
   }
 
   const since = operatorHistorySince();
@@ -35,5 +37,5 @@ export const GET = withApi("operator.home", async () => {
     (a, b) => b.startDate.getTime() - a.startDate.getTime(),
   );
 
-  return json({ operatorLang, excavator, activeSession, latestEndMeter, openRequests, recentRequests });
+  return json({ operatorLang, excavator, activeSession, latestEndMeter, monthlyReading, openRequests, recentRequests });
 });

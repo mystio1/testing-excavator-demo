@@ -5,8 +5,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/native-select";
 import { formatCurrency } from "@/lib/utils/currency";
-import { Field, MachineOptions, SITE_LIST_ID, TOOL_OPTIONS } from "./form-parts";
-import type { BillFormOptions, Row, RowOps } from "./types";
+import { Field, MachineOptions, SITE_LIST_ID, toolOptions } from "./form-parts";
+import { TaxSelect } from "../tax-select";
+import type { BillFormOptions, Row, RowOps, RowTax } from "./types";
 
 /** One bill row as a stacked card for phones. Every field has a visible label
  * (repeated per card) and an aria-label that adds the row number so a screen
@@ -17,12 +18,14 @@ export function BillItemCard({
   excavators,
   amount,
   ops,
+  tax,
 }: {
   row: Row;
   index: number;
   excavators: BillFormOptions["excavators"];
   amount: number;
   ops: RowOps;
+  tax: RowTax;
 }) {
   const n = index + 1;
   return (
@@ -161,7 +164,7 @@ export function BillItemCard({
               className="h-11 min-w-0"
             >
               <option value="">None</option>
-              {TOOL_OPTIONS.map((t) => (
+              {toolOptions(row.attachment).map((t) => (
                 <option key={t} value={t}>
                   {t}
                 </option>
@@ -169,6 +172,19 @@ export function BillItemCard({
             </NativeSelect>
           )}
         </Field>
+        {tax && (
+          <Field label="Tax" className="col-span-2">
+            {(id) => (
+              <TaxSelect
+                id={id}
+                label={`Tax, row ${n}`}
+                value={row.taxId ?? tax.fallback}
+                taxes={tax.taxes}
+                onChange={(taxId) => ops.update(row.key, { taxId })}
+              />
+            )}
+          </Field>
+        )}
       </div>
 
       <div className="mt-3 flex items-baseline justify-between gap-3 border-t pt-2">

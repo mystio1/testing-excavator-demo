@@ -150,6 +150,7 @@ describe("update routes ignore server-owned fields", () => {
           maintenanceAlertThresholdHrs: 20,
           frozen: true, // an owner cannot freeze/unfreeze itself — that is a support action
           maxOperators: 1000,
+          plan: "premium", // only support can change the plan
           maxBillsPerDay: 100000,
           code: "HACKED1",
           id: B.businessId,
@@ -160,7 +161,7 @@ describe("update routes ignore server-owned fields", () => {
     expect(res.status).toBe(200);
     const row = await db.business.findUniqueOrThrow({ where: { id: A.businessId } });
     expect(row.name).toBe("Renamed Business");
-    expect(row).toMatchObject({ frozen: before.frozen, maxOperators: before.maxOperators, maxBillsPerDay: before.maxBillsPerDay, code: before.code });
+    expect(row).toMatchObject({ plan: "free", frozen: before.frozen, maxOperators: before.maxOperators, maxBillsPerDay: before.maxBillsPerDay, code: before.code });
     expect(await db.business.findUnique({ where: { id: B.businessId }, select: { name: true } })).not.toMatchObject({ name: "Renamed Business" });
   });
 
@@ -206,7 +207,7 @@ describe("money routes: derived values cannot be set from the body", () => {
           billDate: day,
           billNumber: before.billNumber,
           billType: "NON_GST",
-          items: [{ id: undefined, excavatorId: A.excavatorId, siteName: "S", fromDate: day, toDate: day, hours: 2, ratePerHour: 1000 }],
+          items: [{ attachment: "Bucket", id: undefined, excavatorId: A.excavatorId, siteName: "S", fromDate: day, toDate: day, hours: 2, ratePerHour: 1000 }],
           // forbidden / server-derived
           totalAmount: 1,
           subtotal: 1,

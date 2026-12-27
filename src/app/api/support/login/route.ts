@@ -1,8 +1,10 @@
 import crypto from "node:crypto";
-import { errorResponse } from "@/lib/api-error";
-import { enforceAuthLimits, supportLoginRules } from "@/lib/auth-throttle";
+import { runAfterResponse } from "@/lib/after-response";
+import { ApiHttpError, errorResponse } from "@/lib/api-error";
+import { sendSupportLockEmail } from "@/lib/email";
 import { logger } from "@/lib/logger";
 import { clientIp } from "@/lib/rateLimit";
+import { supportLockedMessage, trySupportPassword } from "@/lib/support-lock";
 import { createSupportSession } from "@/lib/supportTokens";
 import { supportLoginSchema } from "@/lib/validation/support";
 import { json, parseBody, withApi } from "@/lib/with-api";
@@ -31,15 +33,38 @@ export const POST = withApi("support.login", async (req) => {
 
   const { password } = await parseBody(req, supportLoginSchema);
 
-  // This one password unlocks every business on the platform if
-  // brute-forced, so it gets the strictest limits in the app: 3 attempts per
-  // 15 minutes per IP and 30 failed attempts per day platform-wide (see supportLoginRules).
-  const throttle = await enforceAuthLimits(supportLoginRules(clientIp(req)), { stopAtFirstBlock: true });
+  // This one password unlocks every business on the platform if brute-forced, so
+  // 3 wrong tries lock the whole console for an hour (see support-lock.ts).
+  const result = await trySupportPassword(() => safeEqual(password, supportPassword));
 
-  if (!safeEqual(password, supportPassword)) return errorResponse("UNAUTHORIZED", "Incorrect password");
-
-  // A correct password is not a failed guess.
-  await throttle.refund();
+  if (result.outcome === "locked") {
+    if (result.justLocked) {
+      const alert = {
+        lockedUntil: result.lockedUntil,
+        ip: clientIp(req),
+        device: req.headers.get("user-agent") ?? "unknown",
+      };
+      logger.warn("support console locked after wrong passwords", { ip: alert.ip });
+      runAfterResponse(async () => {
+        try {
+          await sendSupportLockEmail(alert);
+        } catch (error) {
+          logger.error("support console lock e-mail failed", error);
+        }
+      });
+    }
+    throw new ApiHttpError("RATE_LIMITED", supportLockedMessage(result.retryAfterSec), {
+      headers: { "Retry-After": String(result.retryAfterSec) },
+      details: { retryAfterSec: result.retryAfterSec },
+    });
+  }
+  if (result.outcome === "wrong") {
+    const { triesLeft } = result;
+    return errorResponse(
+      "UNAUTHORIZED",
+      `Incorrect password. ${triesLeft} ${triesLeft === 1 ? "try" : "tries"} left before the console locks for 1 hour.`,
+    );
+  }
 
   const session = await createSupportSession();
   logger.info("support session opened", { supportSessionId: session.id });

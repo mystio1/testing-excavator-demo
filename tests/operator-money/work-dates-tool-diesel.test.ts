@@ -29,7 +29,7 @@ import {
 } from "@/lib/validation/operatorWorkRequest";
 import { dailyLogSchema, dieselOnlySchema, operatorDailyLogSchema } from "@/lib/validation/workSession";
 import { billInput, ok as billOk } from "../bills/helpers";
-import { cleanupTenant, createCompletedSession, createTenant, fakeRequest, type TestTenant } from "../helpers/tenant";
+import { cleanupTenant, createCompletedSession, createTenant, fakeRequest, setMeter, type TestTenant } from "../helpers/tenant";
 
 /**
  * Operator submissions: (R1) the tool is compulsory on every operator path
@@ -167,7 +167,7 @@ describe("R1: the tool is compulsory for operators, optional for admins", () => 
     expect(accepted.request).toMatchObject({ status: "PENDING", attachment: "Breaker" });
 
     // A request that already has a tool ends without resending it.
-    const started = ok(await startOperatorWork(t.businessId, t.operatorId, operatorActor(t), { startHourMeter: 30, startDate: "2026-08-02", attachment: "Bucket" }));
+    const started = ok(await startOperatorWork(t.businessId, t.operatorId, operatorActor(t), { startHourMeter: 20, startDate: "2026-08-02", attachment: "Bucket" }));
     const ended = ok(await endOperatorWork(t.businessId, t.operatorId, operatorActor(t), { requestId: started.request.id, endHourMeter: 40 }));
     expect(ended.request.attachment).toBe("Bucket");
   });
@@ -191,7 +191,7 @@ describe("R1: the tool is compulsory for operators, optional for admins", () => 
   it("the operator reading service refuses a missing tool; the admin one does not need it", async () => {
     // Re-point the operator at another machine only for the reading (restored below).
     await db.excavator.update({ where: { id: t.excavatorId }, data: { currentOperatorId: null } });
-    const machine = await db.excavator.create({ data: { businessId: t.businessId, name: "Reading JCB", machineNumber: "R-1", currentOperatorId: t.operatorId } });
+    const machine = await db.excavator.create({ data: { businessId: t.businessId, name: "Reading JCB", machineNumber: "R-1", currentHourMeter: 100, currentOperatorId: t.operatorId } });
     try {
       const s = ok(await startWork(t.businessId, t.actor, { excavatorId: machine.id, customerId: t.customerId, siteName: "S", startDate: "2026-10-01", startHourMeter: 100 }));
       const missing = await submitDailyLog(t.operatorId, { workSessionId: s.session.id, date: "2026-10-02", startHourMeter: 100, endHourMeter: 104 });
@@ -211,6 +211,12 @@ describe("R1: the tool is compulsory for operators, optional for admins", () => 
 });
 
 describe("R2: work date vs submission time", () => {
+  /** A job of its own, starting at `reading`. */
+  const freshMeter = async (reading: number) => {
+    await db.operatorWorkRequest.updateMany({ where: { businessId: t.businessId, status: { in: ["ACTIVE", "PENDING"] } }, data: { status: "REJECTED" } });
+    await setMeter(t.excavatorId, reading);
+  };
+
   it("rejects a work date in the future and accepts a past one", () => {
     const tomorrow2 = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     const base = { startHourMeter: 1, attachment: "Bucket" };
@@ -221,6 +227,7 @@ describe("R2: work date vs submission time", () => {
   });
 
   it("start stores the entered work date (not now); diesel date defaults to it; end stores end date + submittedAt", async () => {
+    await freshMeter(100);
     const { request } = ok(
       await startOperatorWork(t.businessId, t.operatorId, operatorActor(t), {
         startHourMeter: 100, startDate: "2026-08-06", attachment: "Bucket", dieselLiters: 20,
@@ -251,6 +258,7 @@ describe("R2: work date vs submission time", () => {
   });
 
   it("edit can change the work dates", async () => {
+    await freshMeter(200);
     const { request } = ok(await startOperatorWork(t.businessId, t.operatorId, operatorActor(t), { startHourMeter: 200, startDate: "2026-08-06", attachment: "Bucket" }));
     ok(await endOperatorWork(t.businessId, t.operatorId, operatorActor(t), { requestId: request.id, endHourMeter: 208 }));
     const edited = ok(
@@ -264,6 +272,7 @@ describe("R2: work date vs submission time", () => {
 
   it("approval creates the session with the WORK dates + submittedAt, and the bill shows the work dates", async () => {
     // Work done 6 Aug, submitted now (the real submission moment is "today").
+    await freshMeter(300);
     const { request } = ok(await startOperatorWork(t.businessId, t.operatorId, operatorActor(t), { startHourMeter: 300, startDate: "2026-08-06", attachment: "Bucket", siteName: "Dated Site" }));
     const ended = ok(await endOperatorWork(t.businessId, t.operatorId, operatorActor(t), { requestId: request.id, endHourMeter: 306 }));
 
@@ -282,6 +291,7 @@ describe("R2: work date vs submission time", () => {
   });
 
   it("the admin can correct the work dates on approval (and a bad range is refused)", async () => {
+    await freshMeter(400);
     const { request } = ok(await startOperatorWork(t.businessId, t.operatorId, operatorActor(t), { startHourMeter: 400, startDate: "2026-08-06", attachment: "Bucket" }));
     ok(await endOperatorWork(t.businessId, t.operatorId, operatorActor(t), { requestId: request.id, endHourMeter: 405 }));
     const base = { customerId: t.customerId, siteName: "S", startHourMeter: 400, endHourMeter: 405, attachment: "Bucket" };
@@ -380,6 +390,7 @@ describe("R3: diesel only", () => {
     const d = await newTenant("diesel-active");
     await assign(d);
     await createCompletedSession(d, { totalHours: 4 });
+    await setMeter(d.excavatorId, 104);
     const active = ok(await startWork(d.businessId, d.actor, { excavatorId: d.excavatorId, customerId: d.customerId, siteName: "Live", startDate: "2026-09-01", startHourMeter: 104 })).session;
 
     const first = ok(await submitDieselOnly(d.operatorId, diesel("2026-10-06", 20)));
@@ -402,6 +413,7 @@ describe("R3: diesel only", () => {
   it("diesel-only entries never count as readings: hours and the meter stay put, and stopping the job still bills the meter hours", async () => {
     const d = await newTenant("diesel-hours");
     await assign(d);
+    await setMeter(d.excavatorId, 100);
     const active = ok(await startWork(d.businessId, d.actor, { excavatorId: d.excavatorId, customerId: d.customerId, siteName: "Live", startDate: "2026-10-01", startHourMeter: 100 })).session;
 
     const entry = ok(await submitDieselOnly(d.operatorId, diesel("2026-10-02", 30)));

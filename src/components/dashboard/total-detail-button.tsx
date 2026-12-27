@@ -1,0 +1,227 @@
+"use client";
+
+import type { ReactNode } from "react";
+import Link from "next/link";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Line, Note, Section, Sub, Total, Warn } from "@/components/dashboard/profit-detail-button";
+import { formatCurrency } from "@/lib/utils/currency";
+import { formatHours } from "@/lib/utils/hours";
+import type { getDashboardSummary, PaymentCollectionCustomer } from "@/lib/services/dashboard";
+import type { Plain } from "@/lib/plain";
+
+type Detail = Plain<Awaited<ReturnType<typeof getDashboardSummary>>>["cards"]["totalAmountDetail"];
+
+/** The "Detail" link on a money card, and the popup it opens. */
+function DetailDialog({ name, periodLabel, children }: { name: string; periodLabel: string; children: ReactNode }) {
+  return (
+    <Dialog>
+      <DialogTrigger
+        render={
+          <button
+            type="button"
+            aria-label={`${name} detail`}
+            className="shrink-0 text-xs font-semibold whitespace-nowrap text-primary-text underline-offset-2 hover:underline"
+          />
+        }
+      >
+        Detail
+      </DialogTrigger>
+      <DialogContent className="max-h-[88vh] gap-3 sm:max-w-lg">
+        <DialogHeader className="pr-8">
+          <DialogTitle>
+            {name} — {periodLabel}
+          </DialogTitle>
+        </DialogHeader>
+        {children}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function BilledLines({ detail: d }: { detail: Detail }) {
+  return (
+    <>
+      <Line label={`Bills made (${d.billsCount})`} value={d.billed} />
+      <Sub label="work and charges" value={d.billedBeforeGst} />
+      <Sub label="GST" value={d.gst} />
+      {d.rental !== 0 && <Line label="Monthly hire" value={d.rental} />}
+    </>
+  );
+}
+
+function UnbilledLines({ detail: d }: { detail: Detail }) {
+  return (
+    <>
+      <Line label={`Work not billed yet (${formatHours(d.unbilledHours)})`} value={d.unbilled} />
+      {d.unpricedHours > 0 && (
+        <Warn>
+          {formatHours(d.unpricedHours)} worked at sites with no rate set — counted as ₹0. Set the site rate in Site
+          Analysis.
+        </Warn>
+      )}
+    </>
+  );
+}
+
+/** What the Total Amount card is made of, line by line, so the owner can check the sum. */
+export function TotalDetailButton({
+  detail,
+  total,
+  pending,
+  periodLabel,
+}: {
+  detail: Detail;
+  total: number;
+  pending: number;
+  periodLabel: string;
+}) {
+  return (
+    <DetailDialog name="Total Amount" periodLabel={periodLabel}>
+      <Section title="How the total is made">
+        <BilledLines detail={detail} />
+        <UnbilledLines detail={detail} />
+        <Total label="Total Amount" value={total} tone="text-primary-text" />
+      </Section>
+
+      <Section title="Still to collect">
+        <Line label="Total Amount" value={total} />
+        <Line label="− Paid on these bills" value={-detail.paid} />
+        <Total label="Pending Amount" value={pending} tone="text-destructive" />
+      </Section>
+
+      <Note>
+        Site Analysis can show a different figure: it counts work by the day it was done, without GST, monthly hire or
+        bill charges. Here, bills count by bill date.
+      </Note>
+    </DetailDialog>
+  );
+}
+
+/** What the Revenue card is made of, and the work it leaves out until it is billed. */
+export function RevenueDetailButton({
+  name,
+  detail,
+  revenue,
+  total,
+  periodLabel,
+}: {
+  name: string;
+  detail: Detail;
+  revenue: number;
+  total: number;
+  periodLabel: string;
+}) {
+  return (
+    <DetailDialog name={name} periodLabel={periodLabel}>
+      <Section title="How the revenue is made">
+        <BilledLines detail={detail} />
+        <Total label={name} value={revenue} tone="text-working" />
+      </Section>
+
+      <Section title="Not in revenue yet">
+        <UnbilledLines detail={detail} />
+        <Total label="Total Amount" value={total} tone="text-primary-text" />
+      </Section>
+
+      <Note>Bills count by bill date, paid or not. Work is added here once you make its bill.</Note>
+    </DetailDialog>
+  );
+}
+
+/** Collection Summary by customer: only the name, what was received and what remains. */
+export function CollectionDetailButton({
+  customers,
+  received,
+  remaining,
+  periodLabel,
+}: {
+  /** Every customer with a bill in these dates, fully paid ones too. */
+  customers: PaymentCollectionCustomer[];
+  received: number;
+  remaining: number;
+  periodLabel: string;
+}) {
+  const rows = [...customers].sort((a, b) => b.pending - a.pending || a.name.localeCompare(b.name));
+  return (
+    <DetailDialog name="Collection Summary" periodLabel={periodLabel}>
+      {rows.length === 0 ? (
+        <p className="py-4 text-center text-sm text-muted-foreground">No bills in these dates.</p>
+      ) : (
+        <table className="w-full text-sm">
+          <thead className="text-xs text-muted-foreground">
+            <tr className="border-b">
+              <th scope="col" className="py-2 text-left font-semibold">Name</th>
+              <th scope="col" className="py-2 pl-3 text-right font-semibold">Received</th>
+              <th scope="col" className="py-2 pl-3 text-right font-semibold">Remaining</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {rows.map((c) => (
+              <tr key={c.id}>
+                <td className="py-2 break-words">{c.name}</td>
+                <td className="py-2 pl-3 text-right font-semibold whitespace-nowrap tabular-nums text-working">{formatCurrency(c.paid)}</td>
+                <td className="py-2 pl-3 text-right font-semibold whitespace-nowrap tabular-nums text-destructive">{formatCurrency(c.pending)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="border-t font-bold">
+              <td className="py-2">Total</td>
+              <td className="py-2 pl-3 text-right whitespace-nowrap tabular-nums text-working">{formatCurrency(received)}</td>
+              <td className="py-2 pl-3 text-right whitespace-nowrap tabular-nums text-destructive">{formatCurrency(remaining)}</td>
+            </tr>
+          </tfoot>
+        </table>
+      )}
+    </DetailDialog>
+  );
+}
+
+const SHOWN_CUSTOMERS = 10;
+
+/** What the Pending Amount card is made of, and which customers owe the billed part. */
+export function PendingDetailButton({
+  detail: d,
+  pending,
+  customers,
+  periodLabel,
+}: {
+  detail: Detail;
+  pending: number;
+  /** Customers who still owe on bills in these dates. */
+  customers: PaymentCollectionCustomer[];
+  periodLabel: string;
+}) {
+  const owing = [...customers].sort((a, b) => b.pending - a.pending);
+  const rest = owing.slice(SHOWN_CUSTOMERS);
+  return (
+    <DetailDialog name="Pending Amount" periodLabel={periodLabel}>
+      <Section title="How the pending is made">
+        <Line label="Not paid on bills" value={Math.round((d.billed - d.paid) * 100) / 100} />
+        <Sub label={`bills made (${d.billsCount})`} value={d.billed} />
+        <Sub label="− paid on these bills" value={-d.paid} />
+        {d.rental !== 0 && <Line label="Monthly hire" value={d.rental} />}
+        <UnbilledLines detail={d} />
+        <Total label="Pending Amount" value={pending} tone="text-destructive" />
+      </Section>
+
+      {owing.length > 0 && (
+        <Section title="Who has to pay (bills)">
+          {owing.slice(0, SHOWN_CUSTOMERS).map((c) => (
+            <Line key={c.id} label={c.name} value={c.pending} />
+          ))}
+          {rest.length > 0 && (
+            <Note>
+              and {rest.length} more, {formatCurrency(rest.reduce((n, c) => n + c.pending, 0))}
+            </Note>
+          )}
+        </Section>
+      )}
+
+      <Link href="/site-analysis" className="text-sm font-semibold text-primary-text underline">
+        See pending by site in Site Analysis
+      </Link>
+      <Note>Site Analysis can show a different figure: it leaves out GST, monthly hire and bill charges.</Note>
+    </DetailDialog>
+  );
+}

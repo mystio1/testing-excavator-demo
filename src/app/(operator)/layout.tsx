@@ -1,17 +1,35 @@
 "use client";
 
 import useSWR, { SWRConfig } from "swr";
+import { Capacitor } from "@capacitor/core";
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { LogOut, Snowflake } from "lucide-react";
-import { ApiError, swrFetcher } from "@/lib/api-client";
+import { CloudOff, LogOut, Snowflake } from "lucide-react";
+import { ApiError } from "@/lib/api-client";
+import { OPERATOR_LANG_STORAGE_KEY, ot, type OperatorLang } from "@/lib/i18n/operator";
+import type { HomeData } from "@/lib/operator-home";
+import {
+  clearSnapshot,
+  isOffline,
+  parseOutbox,
+  parseSnapshot,
+  readOutbox,
+  readSnapshot,
+  saveSnapshot,
+  subscribeOperatorStorage,
+} from "@/lib/operator-outbox";
 import { useLogout } from "@/lib/use-logout";
+import { SUPPORT_EMAIL, supportMailto } from "@/lib/support-contact";
 import { ExcavatorLogo } from "@/components/excavator-logo";
 import { Button } from "@/components/ui/button";
 import { ThemeToggleButton } from "@/components/theme-toggle-button";
+import { OfflineProvider } from "./offline-provider";
+import { operatorFetcher } from "./operator-fetcher";
 
-type LayoutData = { operatorName: string; frozen: boolean };
+type LayoutData = { operatorId: string; operatorName: string; frozen: boolean };
+
+const storedLang = () => (localStorage.getItem(OPERATOR_LANG_STORAGE_KEY) as OperatorLang | null) ?? "en";
 
 /**
  * The operator is looking at a screen the admin can change underneath them — a
@@ -29,14 +47,53 @@ export default function OperatorLayout({ children }: { children: React.ReactNode
   const router = useRouter();
   // The layout's own fetch sits outside the provider below, so it takes the
   // same options directly — a frozen account must reach the operator too.
-  const { data, error } = useSWR<LayoutData>("/api/operator/layout", swrFetcher, LIVE_REFRESH);
+  const { data: live, error, mutate } = useSWR<LayoutData>("/api/operator/layout", operatorFetcher, LIVE_REFRESH);
+  // Without a network the last screen seen is shown, and new work is kept on the phone (offline-provider.tsx).
+  const offline = !!error && isOffline(error);
+  const rawSnapshot = useSyncExternalStore(subscribeOperatorStorage, readSnapshot, () => "");
+  const snapshot = useMemo(() => parseSnapshot<LayoutData, HomeData>(rawSnapshot), [rawSnapshot]);
+  const data = live ?? (offline ? snapshot?.layout : undefined);
   const { logout, pending } = useLogout("/operator-login");
 
   useEffect(() => {
     if (error instanceof ApiError && error.status === 401) {
+      clearSnapshot();
       router.replace("/operator-login");
     }
   }, [error, router]);
+
+  useEffect(() => {
+    if (live) saveSnapshot(live.operatorId, { layout: live });
+  }, [live]);
+
+  // Lets this page open in a browser without a network. The Android app has its pages built in.
+  useEffect(() => {
+    if (process.env.NODE_ENV !== "production" || Capacitor.isNativePlatform() || !("serviceWorker" in navigator)) return;
+    navigator.serviceWorker.register("/operator-sw.js", { scope: "/operator" }).catch(() => {});
+  }, []);
+
+  async function handleLogout() {
+    const lang = snapshot?.home?.operatorLang ?? storedLang();
+    if (data && parseOutbox(readOutbox(data.operatorId)).length > 0 && !window.confirm(ot(lang, "offline.logoutConfirm"))) return;
+    try {
+      await logout();
+    } catch (err) {
+      if (!isOffline(err)) throw err;
+      window.alert(ot(lang, "offline.logoutFailed"));
+    }
+  }
+
+  if (!data && offline) {
+    return (
+      <main className="flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center">
+        <CloudOff className="size-10 text-muted-foreground" />
+        <h1 className="max-w-sm text-lg font-bold">{ot(storedLang(), "offline.needNetwork")}</h1>
+        <Button className="h-11" onClick={() => void mutate()}>
+          {ot(storedLang(), "offline.retry")}
+        </Button>
+      </main>
+    );
+  }
 
   if (!data) {
     return (
@@ -59,6 +116,9 @@ export default function OperatorLayout({ children }: { children: React.ReactNode
         <p className="max-w-sm text-sm text-muted-foreground">
           This account has been frozen by our support team. Your data is safe — contact support for recovery.
         </p>
+        <a href={supportMailto("My account is frozen")} className="font-semibold text-primary-text underline underline-offset-4">
+          {SUPPORT_EMAIL}
+        </a>
         <Button onClick={logout} disabled={pending} variant="secondary">
           {pending ? "Logging out..." : "Log Out"}
         </Button>
@@ -77,13 +137,17 @@ export default function OperatorLayout({ children }: { children: React.ReactNode
         </Link>
         <div className="flex items-center gap-1">
           <ThemeToggleButton />
-          <Button type="button" size="icon-sm" variant="ghost" aria-label="Log out" onClick={logout} disabled={pending}>
+          <Button type="button" size="icon-sm" variant="ghost" aria-label="Log out" onClick={handleLogout} disabled={pending}>
             <LogOut className="size-4" />
           </Button>
         </div>
       </header>
       <main className="flex-1 bg-background pb-8">
-        <SWRConfig value={LIVE_REFRESH}>{children}</SWRConfig>
+        <SWRConfig value={LIVE_REFRESH}>
+          <OfflineProvider key={data.operatorId} operatorId={data.operatorId} offline={offline}>
+            {children}
+          </OfflineProvider>
+        </SWRConfig>
       </main>
     </div>
   );

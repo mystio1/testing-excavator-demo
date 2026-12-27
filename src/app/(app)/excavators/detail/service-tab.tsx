@@ -15,8 +15,10 @@ import { formatDate } from "@/lib/utils/dates";
 import { formatHours } from "@/lib/utils/hours";
 import { formatCurrency } from "@/lib/utils/currency";
 import { Card, CardContent } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { BasicServiceDialog } from "./basic-service-dialog";
 import { AddServiceDialog } from "./add-service-dialog";
+import { EditServiceDialog } from "./edit-service-dialog";
 
 type ServiceStatus = {
   interval: number;
@@ -53,7 +55,7 @@ export function ServiceTab({
 
   const { catalogGroups, previousSummary, history, replacements } = data;
   const flatCatalog = catalogGroups.flatMap((g) => g.components.map((c) => ({ id: c.id, name: c.name, category: c.category })));
-
+  const edit = { excavatorId, currentHourMeter, catalog: flatCatalog };
 
   return (
     <div className="flex flex-col gap-4">
@@ -122,6 +124,81 @@ export function ServiceTab({
         </Card>
       )}
 
+      <Tabs defaultValue="service" className="gap-3">
+        <TabsList className="h-11! w-full">
+          <TabsTrigger value="service">Service ({history.length})</TabsTrigger>
+          <TabsTrigger value="replacement">Replacement ({replacements.length})</TabsTrigger>
+        </TabsList>
+        <TabsContent value="service" className="flex flex-col gap-2">
+          {history.length === 0 && <Empty>No service records yet.</Empty>}
+          {history.map((record) => (
+            <Card key={record.id}>
+              <CardContent className="flex flex-col gap-2 text-sm">
+                <details>
+                  <summary className="cursor-pointer">
+                    <span className="inline-flex w-[calc(100%-1.25rem)] flex-wrap items-baseline justify-between gap-x-3 align-top font-semibold">
+                      <span className="min-w-0">{serviceName(record.serviceType)}</span>
+                      <span className="tabular-nums">{formatCurrency(record.cost)}</span>
+                      <span className="w-full font-normal text-muted-foreground">
+                        {formatDate(record.serviceDate)} · {formatHours(record.hourMeterAtService)}
+                      </span>
+                    </span>
+                  </summary>
+                  <div className="mt-2 flex flex-col gap-1.5 border-t pt-2">
+                    {record.items.map((item) => (
+                      <div key={item.id} className="flex items-baseline justify-between gap-3">
+                        <span className="min-w-0">
+                          {item.serviceItem.name}
+                          {(item.brand || item.notes) && (
+                            <span className="block text-muted-foreground">{[item.brand, item.notes].filter(Boolean).join(" · ")}</span>
+                          )}
+                        </span>
+                        <span className="shrink-0 text-muted-foreground">
+                          {item.action}
+                          {item.cost > 0 ? ` · ${formatCurrency(item.cost)}` : ""}
+                        </span>
+                      </div>
+                    ))}
+                    {record.notes && <p className="mt-1 text-muted-foreground">{record.notes}</p>}
+                  </div>
+                </details>
+                <div className="self-end">
+                  <EditServiceDialog
+                    {...edit}
+                    label={`${serviceName(record.serviceType)} of ${formatDate(record.serviceDate)}`}
+                    record={{ ...record, whole: record, parts: record.items.map((i) => ({ ...i, name: i.serviceItem.name })) }}
+                  />
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </TabsContent>
+        <TabsContent value="replacement" className="flex flex-col gap-2">
+          {replacements.length === 0 && (
+            <Empty>No parts replaced yet. Parts you save as &ldquo;Replaced&rdquo; in a service show here.</Empty>
+          )}
+          {replacements.map((r) => (
+            <Card key={r.id}>
+              <CardContent className="flex items-center justify-between gap-3 text-sm">
+                <div className="min-w-0">
+                  <p className="font-semibold">{r.serviceItem.name}</p>
+                  <p className="text-muted-foreground">
+                    {formatDate(r.serviceRecord.serviceDate)} · {formatHours(r.serviceRecord.hourMeterAtService)}
+                  </p>
+                  {(r.brand || r.notes) && <p className="text-muted-foreground">{[r.brand, r.notes].filter(Boolean).join(" · ")}</p>}
+                  {r.cost > 0 && <p className="font-semibold tabular-nums">{formatCurrency(r.cost)}</p>}
+                </div>
+                <EditServiceDialog
+                  {...edit}
+                  label={`${r.serviceItem.name} replaced on ${formatDate(r.serviceRecord.serviceDate)}`}
+                  record={{ ...r.serviceRecord, parts: [{ ...r, name: r.serviceItem.name }] }}
+                />
+              </CardContent>
+            </Card>
+          ))}
+        </TabsContent>
+      </Tabs>
+
       <div>
         <p className="mb-2 text-sm font-semibold text-muted-foreground">Component Status</p>
         <div className="flex flex-col gap-3">
@@ -149,67 +226,17 @@ export function ServiceTab({
           ))}
         </div>
       </div>
-
-      <div>
-        <p className="mb-2 text-sm font-semibold text-muted-foreground">Service History</p>
-        {history.length === 0 && (
-          <Card>
-            <CardContent className="py-8 text-center text-muted-foreground">No service records yet.</CardContent>
-          </Card>
-        )}
-        <div className="flex flex-col gap-2">
-          {history.map((record) => (
-            <Card key={record.id}>
-              <CardContent>
-                <details>
-                  <summary className="flex cursor-pointer items-center justify-between text-sm">
-                    <span className="font-semibold">
-                      <span className="block">{record.serviceType === "BASIC_INTERVAL" ? "Basic Interval Service"
-                        : record.serviceType === "GENERAL" ? "General Maintenance / Part Replacement" : record.serviceType || "Earlier maintenance"}</span>
-                      {formatDate(record.serviceDate)} — {formatHours(record.hourMeterAtService)}
-                    </span>
-                    <span className="font-semibold">{formatCurrency(record.cost)}</span>
-                  </summary>
-                  <div className="mt-2 flex flex-col gap-1 border-t pt-2">
-                    {record.items.map((item) => (
-                      <div key={item.id} className="flex items-center justify-between text-sm">
-                        <span>{item.serviceItem.name}</span>
-                        <span className="text-muted-foreground">
-                          {item.action}
-                          {item.cost > 0 ? ` · ${formatCurrency(item.cost)}` : ""}
-                        </span>
-                      </div>
-                    ))}
-                    {record.notes && <p className="mt-1 text-sm text-muted-foreground">{record.notes}</p>}
-                  </div>
-                </details>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      </div>
-
-      {replacements.length > 0 && (
-        <div>
-          <p className="mb-2 text-sm font-semibold text-muted-foreground">Replacement History</p>
-          <div className="flex flex-col gap-2">
-            {replacements.map((r) => (
-              <Card key={r.id}>
-                <CardContent className="flex items-center justify-between text-sm">
-                  <div>
-                    <p className="font-semibold">{r.serviceItem.name}</p>
-                    <p className="text-muted-foreground">
-                      {formatDate(r.serviceRecord.serviceDate)} · {formatHours(r.serviceRecord.hourMeterAtService)}
-                      {r.brand ? ` · ${r.brand}` : ""}
-                    </p>
-                  </div>
-                  <span className="font-semibold">{formatCurrency(r.cost)}</span>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
+  );
+}
+
+const serviceName = (type: string | null) =>
+  type === "BASIC_INTERVAL" ? "Basic Interval Service" : type === "GENERAL" ? "General Maintenance / Part Replacement" : type || "Earlier maintenance";
+
+function Empty({ children }: { children: React.ReactNode }) {
+  return (
+    <Card>
+      <CardContent className="py-8 text-center text-muted-foreground">{children}</CardContent>
+    </Card>
   );
 }

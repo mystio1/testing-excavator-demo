@@ -1,3 +1,6 @@
+import { PAGE_SIZES } from "@/components/bill/themed-doc";
+import { paginate, themedDocIn } from "@/lib/bill-pages";
+
 /**
  * Turns an on-screen printable area into an A4 PDF by photographing it, so the
  * PDF is exactly what Print produces — there is no second copy of the layout
@@ -16,6 +19,8 @@
 const CAPTURE_WIDTH = 820;
 
 export async function nodeToPdfBlob(node: HTMLElement): Promise<Blob> {
+  const themed = themedDocIn(node);
+  if (themed) return themedPdfBlob(themed);
   const [{ jsPDF }, { default: html2canvas }] = await Promise.all([
     import("jspdf"),
     import("html2canvas-pro"),
@@ -28,6 +33,12 @@ export async function nodeToPdfBlob(node: HTMLElement): Promise<Blob> {
     useCORS: true,
     windowWidth: CAPTURE_WIDTH,
     width: CAPTURE_WIDTH,
+    // Only the photographed copy: without this the node keeps the width its
+    // on-screen column gives it, and a wide table is cut off at the right.
+    onclone: (_doc, copy) => {
+      copy.style.width = `${CAPTURE_WIDTH}px`;
+      copy.style.maxWidth = "none";
+    },
   });
 
   const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
@@ -50,6 +61,27 @@ export async function nodeToPdfBlob(node: HTMLElement): Promise<Blob> {
   }
 
   return pdf.output("blob");
+}
+
+/** A themed document: one photograph per ready-made page, so nothing is cut in half. */
+async function themedPdfBlob(doc: HTMLElement): Promise<Blob> {
+  const [{ jsPDF }, { default: html2canvas }] = await Promise.all([import("jspdf"), import("html2canvas-pro")]);
+  const { pages, kind, remove } = await paginate(doc);
+  try {
+    const { width, mm } = PAGE_SIZES[kind];
+    let pdf: InstanceType<typeof jsPDF> | null = null;
+    for (const page of pages) {
+      const canvas = await html2canvas(page, { scale: 2, backgroundColor: "#ffffff", useCORS: true, windowWidth: width });
+      const height = mm[1] ?? (canvas.height * mm[0]) / canvas.width;
+      const orientation = mm[0] > height ? "landscape" : "portrait";
+      if (pdf) pdf.addPage([mm[0], height], orientation);
+      else pdf = new jsPDF({ unit: "mm", format: [mm[0], height], orientation });
+      pdf.addImage(canvas.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, mm[0], height);
+    }
+    return pdf!.output("blob");
+  } finally {
+    remove();
+  }
 }
 
 /** The previous name of nodeToPdfBlob. Kept so nothing that imports it breaks. */

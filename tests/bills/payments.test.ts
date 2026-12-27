@@ -29,7 +29,7 @@ async function billOf(total: number) {
       t.businessId,
       t.actor,
       summaryInput(t, {
-        items: [{ excavatorId: t.excavatorId, siteName: "Pay Site", fromDate: "2026-10-01", toDate: "2026-10-01", hours: total, ratePerHour: 1 }],
+        items: [{ attachment: "Bucket", excavatorId: t.excavatorId, siteName: "Pay Site", fromDate: "2026-10-01", toDate: "2026-10-01", hours: total, ratePerHour: 1 }],
       }),
     ),
   );
@@ -261,7 +261,7 @@ describe("concurrent payments (the double-spend race)", () => {
         dieselPricePerLiter: 0,
         deductDiesel: true,
         items: [
-          { id: item.id, excavatorId: t.excavatorId, siteName: "Pay Site", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 500, ratePerHour: 1 },
+          { attachment: "Bucket", id: item.id, excavatorId: t.excavatorId, siteName: "Pay Site", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 500, ratePerHour: 1 },
         ],
       }),
     ]);

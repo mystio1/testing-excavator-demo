@@ -81,6 +81,7 @@ test("the navigation spine works: list loads, the right machine is picked, the d
       site: "Hinjawadi Phase 2",
       startHourMeter: 1200,
       startDate: "2026-10-23",
+      tool: "Bucket",
     },
   });
 
@@ -135,6 +136,7 @@ test("a day's reading reaches the database through the running job", async ({ pa
       date: "2026-10-23",
       endHourMeter: 1208,
       dieselLiters: 40,
+      tool: "Bucket",
     },
   });
 

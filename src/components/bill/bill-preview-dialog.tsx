@@ -5,13 +5,16 @@ import { Pencil } from "lucide-react";
 import { swrFetcher } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import type { BillBranding } from "@/lib/bill-themes";
 import type { BillLetterhead } from "@/lib/services/bills";
 import { BillPreview, type BillPreviewData } from "./bill-preview";
 import { rowsFromLines, type BillTemplate } from "./summary-rows";
 
 type PreviewContext = {
   letterhead: BillLetterhead;
-  customer: { name: string; address: string | null; mobile: string | null; gstNumber: string | null } | null;
+  customer: { name: string; address: string | null; mobile: string | null; gstNumber: string | null; state: string | null } | null;
+  /** The look a new bill gets; null = the layout from before themes. */
+  branding: BillBranding | null;
   billTemplate?: BillTemplate;
 };
 
@@ -23,6 +26,7 @@ export function BillPreviewDialog({
   onOpenChange,
   customerId,
   bankAccountId,
+  showQr,
   bill,
   onGenerate,
   pending,
@@ -32,6 +36,7 @@ export function BillPreviewDialog({
   onOpenChange: (open: boolean) => void;
   customerId: string;
   bankAccountId: string;
+  showQr: boolean;
   /** Everything but what the server supplies (letterhead, customer details). */
   bill: Omit<BillPreviewData, "letterhead" | "customerName" | "customerAddress" | "customerMobile">;
   onGenerate: () => void;
@@ -41,6 +46,7 @@ export function BillPreviewDialog({
   const query = new URLSearchParams();
   if (customerId) query.set("customerId", customerId);
   if (bankAccountId) query.set("bankAccountId", bankAccountId);
+  if (showQr) query.set("qr", "1");
   const { data, error } = useSWR<PreviewContext>(open ? `/api/bills/preview-context?${query}` : null, swrFetcher);
 
   return (
@@ -55,7 +61,7 @@ export function BillPreviewDialog({
 
         <div className="overflow-x-auto rounded-lg border">
           {data ? (
-            <div className="min-w-[640px]">
+            <div className={data.branding ? undefined : "min-w-[640px]"}>
               <BillPreview
                 bill={{
                   ...bill,
@@ -63,6 +69,8 @@ export function BillPreviewDialog({
                   customerName: data.customer?.name ?? "",
                   customerAddress: data.customer?.address,
                   customerMobile: data.customer?.mobile,
+                  customerState: data.customer?.state,
+                  branding: data.branding,
                   template: data.billTemplate ?? "STANDARD",
                   summaryRows: data.billTemplate === "DAILY_SUMMARY" ? rowsFromLines(bill) : null,
                 }}

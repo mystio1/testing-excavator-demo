@@ -40,6 +40,7 @@ export function billInput(t: TestTenant, workSessionIds: string[], over: RawBill
     customerId: t.customerId,
     workSessionIds,
     billDate: "2026-10-02",
+    attachment: "Bucket",
     ratePerHour: 1000,
     billType: "NON_GST",
     ...over,
@@ -55,6 +56,7 @@ export function summaryInput(t: TestTenant, over: RawSummary = {}) {
       {
         excavatorId: t.excavatorId,
         siteName: "Summary Site",
+        attachment: "Bucket",
         fromDate: "2026-10-01",
         toDate: "2026-10-01",
         hours: 10,

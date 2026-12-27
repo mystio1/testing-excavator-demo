@@ -6,6 +6,7 @@ import {
   buildPayload,
   computeTotals,
   daysBetween,
+  directBlocker,
   fromDatePatch,
   machinePatch,
   newRowFrom,
@@ -17,6 +18,7 @@ import {
   submitBlocker,
   type RowContext,
 } from "@/components/bill/editor/bill-math";
+import type { TaxOption } from "@/lib/tax";
 import type { BillFields, DirectFields, QuickFillParams, Row } from "@/components/bill/editor/types";
 
 /**
@@ -27,14 +29,18 @@ import type { BillFields, DirectFields, QuickFillParams, Row } from "@/component
 const baseFields: BillFields = {
   customerId: "c1",
   billDate: "2026-10-04",
+  showQr: false,
   transport: "",
+  deductTransport: false,
+  deductFuel: false,
+  deductExtra: false,
   fuel: "",
   extra: "",
   bucket: "",
   breaker: "",
   discount: "",
   billType: "NON_GST",
-  gstPercentage: 18,
+  taxId: "gst-18",
   manualNumber: false,
   billNumber: "",
   buyerGstin: "",
@@ -44,7 +50,29 @@ const baseFields: BillFields = {
   dieselLiters: "",
   dieselRate: "",
   deductDiesel: true,
+  kind: "EXCAVATOR",
+  siteName: "",
+  dueDate: "",
+  roundToRupee: false,
 };
+
+const option = (value: string, name: string, kind: TaxOption["kind"], rate: number): TaxOption => ({
+  value,
+  id: value,
+  name,
+  kind,
+  rate,
+  cgstRate: kind === "GROUP" ? rate / 2 : null,
+  sgstRate: kind === "GROUP" ? rate / 2 : null,
+  igstRate: kind === "IGST" ? rate : null,
+});
+const taxes: TaxOption[] = [
+  option("exempt", "Exempted", "EXEMPT", 0),
+  option("gst-5", "GST@5%", "GROUP", 5),
+  option("gst-12", "GST@12%", "GROUP", 12),
+  option("gst-18", "GST@18%", "GROUP", 18),
+  option("igst-18", "IGST@18%", "IGST", 18),
+];
 
 const emptyDirect: DirectFields = {
   excavatorId: "",
@@ -54,6 +82,9 @@ const emptyDirect: DirectFields = {
   bucketRate: "",
   breakerHours: "",
   breakerRate: "",
+  otherTools: [],
+  startMeter: "",
+  endMeter: "",
 };
 
 const row = (over: Partial<Row> = {}): Row => ({
@@ -64,7 +95,7 @@ const row = (over: Partial<Row> = {}): Row => ({
   toDate: "2026-10-01",
   hours: "8",
   rate: "1000",
-  attachment: "",
+  attachment: "Bucket",
   ...over,
 });
 
@@ -84,7 +115,7 @@ function context(): RowContext & { issued: number[] } {
 }
 
 const totalsFor = (over: Partial<Parameters<typeof computeTotals>[0]> = {}) =>
-  computeTotals({ isDirect: false, rows: [], direct: emptyDirect, fields: baseFields, ...over });
+  computeTotals({ isDirect: false, rows: [], direct: emptyDirect, fields: baseFields, taxes, ...over });
 
 describe("num", () => {
   it("treats blank and garbage as 0", () => {
@@ -95,15 +126,33 @@ describe("num", () => {
 });
 
 describe("computeTotals", () => {
+  it("takes a ticked charge off the total after tax instead of adding it", () => {
+    const fields = { ...baseFields, transport: "1000", fuel: "500", extra: "200", deductFuel: true, billType: "GST" as const, taxId: "gst-18" };
+    const t = totalsFor({ rows: [row()], fields });
+    // 8000 + 1000 + 200 is taxed; the 500 of fuel is neither added nor taxed.
+    expect(t).toMatchObject({ charges: 1200, taxable: 9200, tax: 1656, deductions: [{ label: "Fuel", amount: 500 }], total: 10356 });
+  });
+
+  it("deducts only transport on a direct bill", () => {
+    const direct = { ...emptyDirect, bucketHours: "10", bucketRate: "100" };
+    const fields = { ...baseFields, transport: "300", fuel: "50", deductTransport: true, deductFuel: true };
+    expect(totalsFor({ isDirect: true, direct, fields })).toMatchObject({ taxable: 1000, total: 700, deductions: [{ label: "Transport", amount: 300 }] });
+  });
+
   it("is all zero for an empty bill", () => {
     expect(totalsFor()).toEqual({
       subtotal: 0,
       charges: 0,
+      deductions: [],
       discount: 0,
       taxable: 0,
       tax: 0,
+      taxLines: [],
+      taxProblem: null,
       hours: 0,
       dieselAdvance: 0,
+      custom: 0,
+      roundOff: 0,
       total: 0,
     });
   });
@@ -131,7 +180,7 @@ describe("computeTotals", () => {
   it("adds GST on the taxable amount (after charges and discount)", () => {
     const t = totalsFor({
       rows: [row()],
-      fields: { ...baseFields, billType: "GST", gstPercentage: 18, transport: "1000", discount: "500" },
+      fields: { ...baseFields, billType: "GST", taxId: "gst-18", transport: "1000", discount: "500" },
     });
     expect(t.taxable).toBe(8500);
     expect(t.tax).toBe(1530);
@@ -139,7 +188,7 @@ describe("computeTotals", () => {
   });
 
   it("ignores the GST percentage on a non-GST bill", () => {
-    const t = totalsFor({ rows: [row()], fields: { ...baseFields, billType: "NON_GST", gstPercentage: 28 } });
+    const t = totalsFor({ rows: [row()], fields: { ...baseFields, billType: "NON_GST", taxId: "gst-18" } });
     expect(t.tax).toBe(0);
     expect(t.total).toBe(8000);
   });
@@ -174,7 +223,7 @@ describe("computeTotals", () => {
       fields: {
         ...baseFields,
         billType: "GST",
-        gstPercentage: 12,
+        taxId: "gst-12",
         transport: "1000",
         discount: "9999",
         fuel: "9999",
@@ -203,6 +252,65 @@ describe("computeTotals", () => {
   it("row amount matches a line of the total", () => {
     expect(rowAmount({ hours: "2.5", rate: "1200" })).toBe(3000);
     expect(rowAmount({ hours: "", rate: "1200" })).toBe(0);
+  });
+});
+
+describe("tax dropdown", () => {
+  const gst = { ...baseFields, billType: "GST" as const };
+  const thousand = row({ hours: "1", rate: "1000" });
+
+  it.each([
+    ["gst-18", 90, 90, null, 1180],
+    ["gst-5", 25, 25, null, 1050],
+    ["igst-18", null, null, 180, 1180],
+    ["exempt", null, null, null, 1000],
+  ])("1000 with %s", (taxId, cgst, sgst, igst, total) => {
+    const t = totalsFor({ rows: [thousand], fields: { ...gst, taxId } });
+    expect(t.taxLines[0]).toMatchObject({ cgst, sgst, igst });
+    expect(t.total).toBe(total);
+    expect(t.taxProblem).toBeNull();
+  });
+
+  it("None is no tax; nothing chosen blocks saving", () => {
+    expect(totalsFor({ rows: [thousand], fields: { ...gst, taxId: "NONE" } })).toMatchObject({ tax: 0, total: 1000, taxProblem: null });
+    expect(totalsFor({ rows: [thousand], fields: { ...gst, taxId: "" } }).taxProblem).toBe("Choose a tax");
+  });
+
+  it("a row can have its own tax, but GST and IGST can't share a bill", () => {
+    const mixed = totalsFor({ rows: [thousand, { ...thousand, key: 2, taxId: "gst-5" }], fields: gst });
+    expect(mixed).toMatchObject({ tax: 230, total: 2230, taxProblem: null });
+    expect(totalsFor({ rows: [thousand, { ...thousand, key: 2, taxId: "igst-18" }], fields: gst }).taxProblem).toMatch(/not both/);
+  });
+});
+
+describe("direct bill tools", () => {
+  const direct: DirectFields = {
+    ...emptyDirect,
+    bucketHours: "5",
+    bucketRate: "2500",
+    breakerHours: "10.4",
+    breakerRate: "2300",
+    otherTools: [{ key: 1, name: " Chaining ", hours: "2.2", rate: "2300" }],
+  };
+
+  it("adds other tools to the total (the owner's sample bill)", () => {
+    const t = totalsFor({ isDirect: true, direct, fields: { ...baseFields, transport: "10000", dieselLiters: "1", dieselRate: "20000" } });
+    expect(t).toMatchObject({ subtotal: 41480, taxable: 51480, dieselAdvance: 20000, total: 31480 });
+  });
+
+  it("sends them trimmed, without rows that have no hours", () => {
+    const otherTools = [...direct.otherTools, { key: 2, name: "Auger", hours: "", rate: "" }];
+    const body = buildPayload({ mode: "create", isDirect: true, fields: baseFields, direct: { ...direct, otherTools, startMeter: "1009.2" }, rows: [] });
+    expect(body).toMatchObject({ otherTools: [{ name: "Chaining", hours: 2.2, rate: 2300 }], startMeter: 1009.2, endMeter: null });
+  });
+
+  it("blocks a tool without a rate or name, a repeated tool, and readings the wrong way round", () => {
+    const blocked = (name: string, rate: string) => directBlocker({ ...direct, otherTools: [{ key: 1, name, hours: "1", rate }] });
+    expect(directBlocker(direct)).toBeNull();
+    expect(blocked("Chaining", "")).toMatch(/rate/);
+    expect(blocked("", "10")).toMatch(/name/);
+    expect(blocked("bucket", "10")).toMatch(/twice/);
+    expect(directBlocker({ ...direct, startMeter: "10", endMeter: "9" })).toMatch(/hour meter/);
   });
 });
 
@@ -238,13 +346,17 @@ describe("submitBlocker", () => {
     expect(submitBlocker({ ...ok, rows: [row(), row({ key: 2, hours: "-1" })] })).toBe(msg);
   });
 
-  it("does not require a rate (a zero-rate line is allowed)", () => {
-    expect(submitBlocker({ ...ok, rows: [row({ rate: "" })] })).toBeNull();
+  it("needs a tool and a rate on every row", () => {
+    const msg = "Choose a tool and enter a rate on every row";
+    expect(submitBlocker({ ...ok, rows: [row({ rate: "" })] })).toBe(msg);
+    expect(submitBlocker({ ...ok, rows: [row({ rate: "0" })] })).toBe(msg);
+    expect(submitBlocker({ ...ok, rows: [row({ attachment: "" })] })).toBe(msg);
   });
 
-  it("needs a typed number for GST bills, in edit mode, and for a manual number", () => {
+  it("needs a typed number in edit mode and for a manual number, not for a new GST bill", () => {
     const msg = "Enter the bill number";
-    expect(submitBlocker({ ...ok, fields: { ...baseFields, billType: "GST" } })).toBe(msg);
+    // A new GST bill without a typed number gets the next one of its financial year.
+    expect(submitBlocker({ ...ok, fields: { ...baseFields, billType: "GST" } })).toBeNull();
     expect(submitBlocker({ ...ok, mode: "edit" })).toBe(msg);
     expect(submitBlocker({ ...ok, fields: { ...baseFields, manualNumber: true } })).toBe(msg);
     expect(submitBlocker({ ...ok, fields: { ...baseFields, manualNumber: true, billNumber: "  " } })).toBe(msg);
@@ -271,12 +383,17 @@ describe("buildPayload", () => {
       billDate: "2026-10-04",
       billType: "NON_GST",
       billNumber: undefined,
-      gstPercentage: undefined,
+      taxId: undefined,
+      chargesTaxId: undefined,
       buyerGstin: undefined,
       bankAccountId: "b1",
+      showQr: false,
       notes: "hello",
       showCustomerPhone: true,
       transportCharges: 500,
+      deductTransport: false,
+      deductFuel: false,
+      deductExtra: false,
       dieselLiters: 0,
       dieselPricePerLiter: 0,
       deductDiesel: true,
@@ -290,16 +407,18 @@ describe("buildPayload", () => {
           toDate: "2026-10-01",
           hours: 2.5,
           ratePerHour: 1200,
+          taxId: undefined,
         },
         {
           id: undefined,
           excavatorId: "m1",
           siteName: "Site A",
-          attachment: undefined,
+          attachment: "Bucket",
           fromDate: "2026-10-01",
           toDate: "2026-10-01",
           hours: 8,
           ratePerHour: 1000,
+          taxId: undefined,
         },
       ],
       fuelCharges: 25.5,
@@ -307,26 +426,31 @@ describe("buildPayload", () => {
       bucketCharge: 0,
       breakerCharge: 0,
       discount: 10,
+      customItems: [],
+      siteName: "",
+      kind: "EXCAVATOR",
+      roundToRupee: false,
+      dueDate: undefined,
     });
   });
 
-  it("sends the GST rate and buyer GSTIN only for GST bills", () => {
+  it("sends the tax id and buyer GSTIN only for GST bills", () => {
     const gst = buildPayload({
       mode: "create",
       isDirect: false,
-      fields: { ...baseFields, billType: "GST", gstPercentage: 12, billNumber: " INV-9 ", buyerGstin: " 27ABC " },
+      fields: { ...baseFields, billType: "GST", taxId: "gst-12", billNumber: " INV-9 ", buyerGstin: " 27ABC " },
       direct: emptyDirect,
       rows: [row()],
     });
-    expect(gst).toMatchObject({ billType: "GST", gstPercentage: 12, billNumber: "INV-9", buyerGstin: "27ABC" });
+    expect(gst).toMatchObject({ billType: "GST", taxId: "gst-12", billNumber: "INV-9", buyerGstin: "27ABC" });
     const nonGst = buildPayload({
       mode: "create",
       isDirect: false,
-      fields: { ...baseFields, gstPercentage: 12 },
+      fields: { ...baseFields, taxId: "gst-12" },
       direct: emptyDirect,
       rows: [row()],
     });
-    expect(nonGst).toMatchObject({ billType: "NON_GST", gstPercentage: undefined });
+    expect(nonGst).toMatchObject({ billType: "NON_GST", taxId: undefined });
   });
 
   it("lets the server number a new non-GST bill unless the user typed a number", () => {
@@ -528,7 +652,7 @@ describe("quickFillRows", () => {
 describe("bill row limit (resource bound)", () => {
   it("a bill request with more than MAX_BILL_ROWS rows is a validation error", async () => {
     const { generateSummaryBillSchema, MAX_BILL_ROWS } = await import("@/lib/validation/bill");
-    const row = { excavatorId: "e", siteName: "s", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 1, ratePerHour: 1 };
+    const row = { excavatorId: "e", siteName: "s", attachment: "Bucket", fromDate: "2026-10-01", toDate: "2026-10-01", hours: 1, ratePerHour: 1 };
     const base = { customerId: "c", billDate: "2026-10-01", billType: "NON_GST" as const, showCustomerPhone: true };
     expect(generateSummaryBillSchema.safeParse({ ...base, items: Array.from({ length: MAX_BILL_ROWS }, () => row) }).success).toBe(true);
     const over = generateSummaryBillSchema.safeParse({ ...base, items: Array.from({ length: MAX_BILL_ROWS + 1 }, () => row) });

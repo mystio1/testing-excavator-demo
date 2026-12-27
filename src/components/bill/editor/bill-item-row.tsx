@@ -5,12 +5,17 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/native-select";
 import { formatCurrency } from "@/lib/utils/currency";
-import { MachineOptions, SITE_LIST_ID, TOOL_OPTIONS } from "./form-parts";
-import type { BillFormOptions, Row, RowOps } from "./types";
+import { MachineOptions, SITE_LIST_ID, toolOptions } from "./form-parts";
+import { TaxSelect } from "../tax-select";
+import type { BillFormOptions, Row, RowOps, RowTax } from "./types";
 
 /** Column template shared by the header, every row and the totals line. */
 export const GRID_COLS =
   "grid-cols-[minmax(4.5rem,1.3fr)_minmax(4.5rem,1.2fr)_minmax(7.5rem,1fr)_minmax(7.5rem,1fr)_minmax(4.5rem,0.6fr)_minmax(5.25rem,0.8fr)_minmax(5.5rem,0.8fr)_minmax(4.5rem,0.8fr)_4.5rem]";
+/** The same with a Tax column before Amount, used on GST bills. */
+export const GRID_COLS_TAX =
+  "grid-cols-[minmax(4.5rem,1.3fr)_minmax(4.5rem,1.2fr)_minmax(7.5rem,1fr)_minmax(7.5rem,1fr)_minmax(4.5rem,0.6fr)_minmax(5.25rem,0.8fr)_minmax(5.5rem,0.8fr)_minmax(7rem,0.9fr)_minmax(4.5rem,0.8fr)_4.5rem]";
+export const GRID_MIN_REM_TAX = 57.75;
 /** Narrowest container the columns above fit in: their minimums plus the gaps.
  * In rem because the minimums are — text (and so every cell) scales with the
  * root font size. */
@@ -29,16 +34,18 @@ export function BillItemRow({
   excavators,
   amount,
   ops,
+  tax,
 }: {
   row: Row;
   index: number;
   excavators: BillFormOptions["excavators"];
   amount: number;
   ops: RowOps;
+  tax: RowTax;
 }) {
   const n = index + 1;
   return (
-    <div className={`grid ${GRID_COLS} items-center gap-1 border-t py-1.5`}>
+    <div className={`grid ${tax ? GRID_COLS_TAX : GRID_COLS} items-center gap-1 border-t py-1.5`}>
       <NativeSelect
         data-cell={`${index}-machine`}
         aria-label={`Machine, row ${n}`}
@@ -110,12 +117,21 @@ export function BillItemRow({
         className={`${cellClass} min-w-0`}
       >
         <option value="">—</option>
-        {TOOL_OPTIONS.map((t) => (
+        {toolOptions(row.attachment).map((t) => (
           <option key={t} value={t}>
             {t}
           </option>
         ))}
       </NativeSelect>
+      {tax && (
+        <TaxSelect
+          label={`Tax, row ${n}`}
+          value={row.taxId ?? tax.fallback}
+          taxes={tax.taxes}
+          onChange={(taxId) => ops.update(row.key, { taxId })}
+          className={cellClass}
+        />
+      )}
       <span className="text-right text-sm font-semibold tabular-nums">{formatCurrency(amount)}</span>
       <div className="flex justify-end gap-0.5">
         <Button type="button" variant="ghost" size="icon-sm" aria-label={`Duplicate row ${n}`} onClick={() => ops.duplicate(row.key)}>

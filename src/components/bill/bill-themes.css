@@ -1,0 +1,262 @@
+/* Themed bills. One structure (themed-doc.tsx), one class per theme.
+   --c the chosen colour, --on text on it, --ink that colour as readable text on white,
+   --tint a pale panel of it, --s the text size. Only CSS that html2canvas can draw (no
+   repeating-gradients, masks or filters), because the PDF is a photograph of this. */
+.bt {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  color: #111;
+  font-family: "Noto Sans", "Segoe UI", Roboto, "Noto Sans Devanagari", "Nirmala UI", Mangal, Arial, sans-serif;
+  font-size: calc(13px * var(--s, 1));
+  line-height: 1.45;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.bt *, .bt *::before { box-sizing: border-box; }
+.bt p, .bt dl, .bt dd { margin: 0; }
+.bt-body { position: relative; flex: 1 1 auto; padding: 34px 38px 8px; }
+.bt-pre { white-space: pre-line; }
+.bt-label { font-size: 0.82em; font-weight: 600; color: var(--ink); }
+.bt-gap { margin-top: 8px !important; }
+.bt-strong { font-weight: 600; }
+.bt-stripe, .bt-dot, .bt-mini { display: none; }
+
+.bt-head { display: flex; align-items: flex-start; gap: 18px; padding-bottom: 14px; margin-bottom: 14px; }
+.bt-logo { max-width: 130px; max-height: 76px; object-fit: contain; flex: none; }
+.bt-logo-right .bt-logo, .bt-logo-right .bt-head > .bt-add { order: 3; }
+.bt-logo-center .bt-head { flex-wrap: wrap; }
+.bt-logo-center .bt-logo, .bt-logo-center .bt-head > .bt-add { margin: 0 auto; }
+.bt-logo-center .bt-logo { flex: 0 0 100%; max-width: 100%; }
+.bt-biz { flex: 1 1 0; min-width: 0; }
+.bt-name { font-size: 1.75em; line-height: 1.2; font-weight: 800; color: var(--ink); }
+.bt-title { flex: 0 1 auto; max-width: 42%; text-align: right; }
+.bt-title-text { font-size: 1.35em; line-height: 1.25; font-weight: 700; }
+.bt-number { font-weight: 600; }
+.bt-stamp { display: inline-block; margin-top: 4px !important; padding: 1px 8px; border: 2px solid #b91c1c; color: #b91c1c; font-weight: 700; }
+.bt-add { display: inline-block; padding: 8px 12px; border: 1px dashed #64748b; border-radius: 6px; color: #334155; font-size: 12px; font-weight: 600; }
+
+.bt-parties { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 14px; }
+.bt-party-name { font-size: 1.12em; font-weight: 700; }
+.bt-facts > div { display: flex; gap: 10px; }
+.bt-facts dt { flex: 0 0 40%; color: #475569; }
+.bt-facts dd { flex: 1 1 0; min-width: 0; font-weight: 600; }
+
+.bt-items { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.bt-c1 { width: 7%; } .bt-c3 { width: 17%; } .bt-c4 { width: 14%; } .bt-c5 { width: 18%; }
+.bt-items th { padding: 7px 8px; font-weight: 700; text-align: left; }
+.bt-items td { padding: 6px 8px; vertical-align: top; border-bottom: 1px solid #dbe1e8; }
+.bt-items tr { break-inside: avoid; }
+.bt-items thead { display: table-header-group; }
+.bt .bt-t3, .bt .bt-t4, .bt .bt-t5 { text-align: right; font-variant-numeric: tabular-nums; }
+.bt-item .bt-t5 { font-weight: 600; }
+.bt-group td { font-weight: 700; }
+.bt-note td { color: #475569; }
+.bt-note-text { display: block; font-size: 0.86em; color: #475569; }
+/* Receipts have nothing between the description and the amount. */
+.bt-plain .bt-c3, .bt-plain .bt-c4 { width: 0; }
+.bt-plain .bt-t3, .bt-plain .bt-t4 { padding: 0; }
+
+.bt-sums { display: grid; grid-template-columns: 1fr 44%; gap: 22px; margin-top: 14px; }
+.bt-totals > div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 8px; }
+.bt-totals dd { flex: none; font-variant-numeric: tabular-nums; font-weight: 600; }
+.bt-totals small { display: block; font-size: 0.82em; color: #475569; }
+.bt-totals .bt-grand { margin: 4px 0; padding: 8px; font-size: 1.2em; font-weight: 800; }
+.bt-grand dd { font-weight: 800; }
+
+.bt-extra { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; margin-top: 16px; font-size: 0.92em; }
+.bt-pay { display: flex; align-items: flex-start; gap: 14px; }
+.bt-pay > div { min-width: 0; }
+.bt-signs { display: grid; grid-template-columns: 1fr 1fr; gap: 60px; margin-top: 22px; text-align: center; }
+.bt-sign-box { height: 58px; display: flex; align-items: flex-end; justify-content: center; }
+.bt-sign-box img { max-width: 180px; max-height: 56px; object-fit: contain; }
+.bt-sign-line { border-top: 1px solid #334155; padding-top: 3px; font-weight: 600; }
+.bt-end { position: relative; flex: none; display: flex; justify-content: space-between; min-height: 16px; padding: 4px 38px 14px; font-size: 10px; color: #64748b; }
+.bt-cont { margin-bottom: 10px !important; font-weight: 600; color: #475569; }
+
+.bt-mark { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; pointer-events: none; }
+.bt-mark span { font-size: 84px; line-height: 1.1; font-weight: 800; text-align: center; color: rgba(100, 116, 139, 0.16); transform: rotate(-30deg); }
+
+/* A split page (lib/bill-pages.ts) has a fixed size and hides nothing by growing. */
+.bt-fixed { overflow: hidden; }
+.bt-fixed .bt-body { min-height: 0; overflow: hidden; }
+
+/* 1 classic: coloured table header and total */
+.bt-classic .bt-head { border-bottom: 3px solid var(--c); }
+.bt-classic .bt-items th, .bt-classic .bt-grand { background: var(--c); color: var(--on); }
+
+/* 2 ledger: full black grid */
+.bt-ledger .bt-name { color: #111; }
+.bt-ledger .bt-label { color: #111; }
+.bt-ledger .bt-head { border: 1px solid #111; padding: 12px; margin: 0; }
+.bt-ledger .bt-parties { gap: 0; margin: 0; border: 1px solid #111; border-top: 0; }
+.bt-ledger .bt-parties > * { padding: 10px 12px; }
+.bt-ledger .bt-facts { border-left: 1px solid #111; }
+.bt-ledger .bt-items th, .bt-ledger .bt-items td { border: 1px solid #111; }
+.bt-ledger .bt-parties + .bt-items thead th { border-top: 0; }
+.bt-ledger .bt-sums { gap: 0; margin: 0; border: 1px solid #111; border-top: 0; }
+.bt-ledger .bt-words { padding: 10px 12px; }
+.bt-ledger .bt-totals { border-left: 1px solid #111; }
+.bt-ledger .bt-totals > div { margin: 0; border-bottom: 1px solid #111; }
+.bt-ledger .bt-totals > div:last-child { border-bottom: 0; }
+.bt-ledger .bt-extra { gap: 0; margin: 0; border: 1px solid #111; border-top: 0; }
+.bt-ledger .bt-extra > * { padding: 10px 12px; }
+.bt-ledger .bt-extra > * + * { border-left: 1px solid #111; }
+
+/* 3 clean: thin lines, little ink */
+.bt-clean .bt-name { font-size: 1.5em; font-weight: 600; }
+.bt-clean .bt-title-text { font-weight: 500; }
+.bt-clean .bt-head { border-bottom: 1px solid #cbd5e1; }
+.bt-clean .bt-items th { border-bottom: 1px solid #64748b; font-weight: 600; }
+.bt-clean .bt-items td { border-bottom-color: #eef1f5; }
+.bt-clean .bt-grand { border-top: 1px solid #64748b; }
+
+/* 4 compact: small spacing for long bills */
+.bt-compact { font-size: calc(11px * var(--s, 1)); line-height: 1.3; }
+.bt-compact .bt-body { padding: 22px 26px 4px; }
+.bt-compact .bt-head { padding-bottom: 6px; margin-bottom: 6px; border-bottom: 2px solid var(--c); }
+.bt-compact .bt-logo { max-height: 48px; }
+.bt-compact .bt-parties { margin-bottom: 6px; }
+.bt-compact .bt-items th { padding: 3px 6px; background: var(--tint); }
+.bt-compact .bt-items td { padding: 2px 6px; }
+.bt-compact .bt-sums, .bt-compact .bt-extra { margin-top: 8px; }
+.bt-compact .bt-totals > div { padding: 1px 6px; }
+.bt-compact .bt-grand { border-top: 2px solid var(--c); }
+.bt-compact .bt-signs { margin-top: 8px; }
+.bt-compact .bt-end { padding: 2px 26px 8px; }
+
+/* 5 slip: thermal roll */
+.bt-slip { font-family: "Courier New", "Noto Sans Mono", "Noto Sans Devanagari", "Nirmala UI", monospace; font-size: calc(12px * var(--s, 1)); line-height: 1.35; color: #000; }
+.bt-slip .bt-body { padding: 12px 12px 4px; }
+.bt-slip .bt-head { display: block; text-align: center; border-bottom: 1px dashed #000; padding-bottom: 8px; margin-bottom: 8px; }
+.bt-slip .bt-logo { display: block; margin: 0 auto 6px; max-height: 52px; }
+.bt-slip .bt-title { max-width: none; margin-top: 6px; text-align: center; }
+.bt-slip .bt-name { font-size: 1.3em; color: #000; }
+.bt-slip .bt-label, .bt-slip .bt-note-text, .bt-slip .bt-note td, .bt-slip .bt-facts dt, .bt-slip .bt-totals small { color: #000; }
+.bt-slip .bt-parties { display: block; border-bottom: 1px dashed #000; padding-bottom: 8px; margin-bottom: 4px; }
+.bt-slip .bt-facts { margin-top: 6px; }
+.bt-slip colgroup { display: none; }
+.bt-slip .bt-t1, .bt-slip .bt-t3, .bt-slip .bt-t4 { display: none; }
+.bt-slip .bt-t5 { width: 36%; }
+.bt-slip .bt-items th, .bt-slip .bt-items td { padding: 4px 0; border-bottom: 0; }
+.bt-slip .bt-items thead th { border-bottom: 1px dashed #000; }
+.bt-slip .bt-mini { display: block; }
+.bt-slip .bt-sums { display: flex; flex-direction: column-reverse; gap: 8px; margin-top: 6px; border-top: 1px dashed #000; padding-top: 4px; }
+.bt-slip .bt-totals > div { padding: 2px 0; }
+.bt-slip .bt-grand { border-top: 1px dashed #000; border-bottom: 1px dashed #000; padding: 5px 0 !important; }
+.bt-slip .bt-extra { display: block; border-top: 1px dashed #000; padding-top: 6px; margin-top: 8px; }
+.bt-slip .bt-extra > * + * { margin-top: 6px; }
+.bt-slip .bt-pay { flex-direction: column; align-items: center; gap: 6px; }
+.bt-slip .bt-pay > div { align-self: stretch; }
+.bt-slip .bt-signs { gap: 14px; margin-top: 10px; font-size: 0.9em; }
+.bt-slip .bt-sign-box img { max-width: 100%; }
+.bt-slip .bt-end { padding: 4px 12px 12px; color: #000; }
+.bt-slip .bt-mark span { font-size: 40px; }
+
+/* 6 banner: full-width coloured header */
+.bt-banner .bt-body { padding-top: 0; }
+.bt-banner .bt-head { margin: 0 -38px 18px; padding: 26px 38px 22px; background: var(--c); color: var(--on); }
+.bt-banner .bt-name { color: var(--on); }
+.bt-banner .bt-logo { padding: 5px; background: #fff; }
+.bt-banner .bt-stamp, .bt-banner .bt-add { background: #fff; }
+.bt-banner .bt-items th { border-bottom: 2px solid var(--c); color: var(--ink); }
+.bt-banner .bt-grand { background: var(--c); color: var(--on); }
+.bt-banner.bt-fixed[data-continued] .bt-body { padding-top: 30px; }
+
+/* 7 side: colour strip down the left edge */
+.bt-side { border-left: 22px solid var(--c); }
+.bt-side .bt-body { padding-left: 30px; }
+.bt-side .bt-end { padding-left: 30px; }
+.bt-side .bt-head { border-bottom: 1px solid #cbd5e1; }
+.bt-side .bt-items th { background: var(--tint); }
+.bt-side .bt-grand { border-top: 2px solid var(--c); border-bottom: 2px solid var(--c); color: var(--ink); }
+
+/* 8 twin: double rules and serif headings */
+.bt-twin .bt-name, .bt-twin .bt-title-text, .bt-twin .bt-party-name, .bt-twin .bt-grand { font-family: Georgia, "Times New Roman", "Noto Serif Devanagari", "Nirmala UI", serif; }
+.bt-twin .bt-head { border-bottom: 5px double var(--c); }
+.bt-twin .bt-items { border-top: 4px double var(--c); border-bottom: 4px double var(--c); }
+.bt-twin .bt-items th { border-bottom: 1px solid var(--c); }
+.bt-twin .bt-grand { border-top: 4px double var(--c); border-bottom: 4px double var(--c); }
+
+/* 9 land: A4 landscape */
+.bt-land .bt-c1 { width: 5%; } .bt-land .bt-c3 { width: 14%; } .bt-land .bt-c4 { width: 13%; } .bt-land .bt-c5 { width: 15%; }
+.bt-land .bt-head { border-bottom: 3px solid var(--c); }
+.bt-land .bt-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+.bt-land .bt-items th { background: var(--c); color: var(--on); }
+.bt-land .bt-sums { grid-template-columns: 1fr 34%; }
+.bt-land .bt-grand { background: var(--tint); color: var(--ink); }
+
+/* 10 hazard: site stripes at top and bottom */
+.bt-hazard .bt-stripe { display: block; flex: none; height: 20px; background-color: #111; background-image: linear-gradient(135deg, var(--c) 25%, #111 25%, #111 50%, var(--c) 50%, var(--c) 75%, #111 75%); background-size: 40px 40px; }
+.bt-hazard .bt-head { border-bottom: 3px solid #111; }
+.bt-hazard .bt-items th { background: #111; color: #fff; }
+.bt-hazard .bt-grand { background: #111; color: #fff; }
+
+/* 11 route: timeline of stops */
+.bt-route .bt-head { border-bottom: 2px solid var(--c); }
+.bt-route .bt-items th { color: var(--ink); }
+.bt-route .bt-t1 { position: relative; }
+.bt-route .bt-items td { border-bottom: 0; padding-bottom: 14px; }
+.bt-route .bt-items td.bt-t1::before { content: ""; position: absolute; left: 14px; top: 0; bottom: 0; width: 2px; background: var(--c); }
+.bt-route .bt-item .bt-dot { display: block; position: absolute; left: 8px; top: 9px; width: 14px; height: 14px; border: 3px solid var(--c); border-radius: 50%; background: #fff; }
+.bt-route .bt-items td .bt-sr { visibility: hidden; }
+.bt-route .bt-item .bt-t2 { font-weight: 600; }
+.bt-route .bt-note-text { font-weight: 400; }
+.bt-route .bt-grand { background: var(--tint); border-left: 5px solid var(--c); }
+
+/* 12 machine: machine, dates, meter and hours on top */
+.bt-machine .bt-machine-card { margin-bottom: 14px; padding: 14px 18px; border: 2px solid var(--c); border-radius: 8px; background: var(--tint); }
+.bt-machine-name { font-size: 1.5em; font-weight: 800; }
+.bt-machine-card dl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 6px; }
+.bt-machine-card dt { font-size: 0.82em; color: #475569; }
+.bt-machine-card dd { font-size: 1.08em; font-weight: 700; }
+.bt-machine .bt-items th { background: var(--c); color: var(--on); }
+.bt-machine .bt-grand { border-top: 3px solid var(--c); }
+
+/* 13 blocks: soft rounded panels */
+.bt-blocks .bt-head { padding: 16px 18px; border-radius: 14px; background: var(--tint); }
+.bt-blocks .bt-party, .bt-blocks .bt-facts, .bt-blocks .bt-extra > * { padding: 12px 16px; border-radius: 14px; background: #f4f6f9; }
+.bt-blocks .bt-items th { background: var(--tint); }
+.bt-blocks .bt-items th:first-child { border-radius: 10px 0 0 10px; }
+.bt-blocks .bt-items th:last-child { border-radius: 0 10px 10px 0; }
+.bt-blocks .bt-totals { padding: 8px; border-radius: 14px; background: #f4f6f9; }
+.bt-blocks .bt-grand { border-radius: 10px; background: var(--c); color: var(--on); }
+
+/* 14 total: large title and total */
+.bt-total .bt-head { flex-wrap: wrap; border-bottom: 1px solid #cbd5e1; }
+.bt-total .bt-name { font-size: 1.3em; }
+.bt-total .bt-title { flex: 0 0 100%; max-width: 100%; order: 9; display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 0 20px; text-align: left; }
+.bt-total .bt-title-text { font-size: 3em; line-height: 1.1; font-weight: 800; color: var(--ink); }
+.bt-total .bt-hero { grid-column: 2; grid-row: 1 / span 2; font-size: 2.2em; line-height: 1.15; font-weight: 800; text-align: right; }
+.bt-hero span { display: block; font-size: 0.4em; font-weight: 600; color: #475569; }
+.bt-total .bt-items th { border-bottom: 2px solid #111; }
+.bt-total .bt-grand { font-size: 1.6em; border-top: 2px solid #111; color: var(--ink); }
+
+/* 15 letter: framed, centred letterhead */
+.bt-letter .bt-body { margin: 18px 18px 0; padding: 22px 24px 12px; border: 2px solid var(--c); }
+.bt-letter .bt-body::after { content: ""; position: absolute; top: 5px; right: 5px; bottom: 5px; left: 5px; border: 1px solid var(--c); pointer-events: none; }
+.bt-letter .bt-head { display: block; text-align: center; border-bottom: 2px solid var(--c); }
+.bt-letter .bt-logo { display: block; margin: 0 auto 8px; max-width: 200px; }
+.bt-letter.bt-logo-left .bt-logo { margin-left: 0; }
+.bt-letter.bt-logo-right .bt-logo { margin-right: 0; }
+.bt-letter .bt-title { max-width: none; margin-top: 12px; text-align: center; }
+.bt-letter .bt-items th { border-top: 1px solid var(--c); border-bottom: 1px solid var(--c); }
+.bt-letter .bt-grand { border: 1px solid var(--c); }
+.bt-letter .bt-end { padding-top: 6px; }
+
+/* ---- printing ---- */
+.bt-print-root { display: none; }
+@media print {
+  .bt, .bt * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  .bt [data-screen-only] { display: none !important; }
+  /* Set by lib/bill-pages.ts while its ready-made pages are being printed. */
+  body.bt-printing > *:not(.bt-print-root) { display: none !important; }
+  body.bt-printing > .bt-print-root { display: block !important; }
+  .bt-print-root > .bt { break-after: page; break-inside: avoid; }
+  .bt-print-root > .bt:last-child { break-after: auto; }
+  /* "aside, nav, header { display: none }" in globals.css is about the app's own header. */
+  .bt header.bt-head { display: flex !important; }
+  .bt-slip header.bt-head, .bt-letter header.bt-head { display: block !important; }
+}

@@ -1,3 +1,5 @@
+import { SUPPORT_EMAIL } from "@/lib/support-contact";
+
 /**
  * Resend instead of raw SMTP — Gmail's SMTP relay silently stalls
  * connections from cloud-hosting IPs (Render included) as an anti-spam
@@ -10,13 +12,13 @@ const RESEND_API_URL = "https://api.resend.com/emails";
 /** A hung mail provider must not pin a request (or the after-response task) forever. */
 const SEND_TIMEOUT_MS = 10_000;
 
-/** The URL is built server-side from APP_URL + a hex token, so it can't carry
- * markup — escaped anyway, since it is interpolated into HTML. */
+/** Everything interpolated into HTML goes through this: a browser name comes
+ * straight from the caller, and even our own reset URL is escaped. */
 function escapeHtml(value: string) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-export async function sendPasswordResetEmail(to: string, resetUrl: string) {
+async function sendEmail(message: { to: string; subject: string; text: string; html: string }) {
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.RESEND_FROM_EMAIL;
   if (!apiKey || !from) {
@@ -30,12 +32,44 @@ export async function sendPasswordResetEmail(to: string, resetUrl: string) {
       "Content-Type": "application/json",
     },
     signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
-    body: JSON.stringify({
-      from,
-      to,
-      subject: "Reset your Excavator Manager password",
-      text: `We received a request to reset your password.\n\nReset it here (valid for 1 hour):\n${resetUrl}\n\nIf you didn't request this, you can safely ignore this email — your password won't change.`,
-      html: `
+    body: JSON.stringify({ from, ...message }),
+  });
+
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`Resend API error (${res.status}): ${body}`);
+  }
+}
+
+/** Tells TrackMarg that the support console locked itself after wrong passwords. */
+export async function sendSupportLockEmail(alert: { lockedUntil: Date; ip: string; device: string }) {
+  const until = alert.lockedUntil.toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  const device = alert.device.slice(0, 300);
+  const lines = [
+    "The support console was locked after 3 wrong passwords.",
+    `It opens again at ${until} (India time).`,
+    `Internet address (IP): ${alert.ip}`,
+    `Browser: ${device}`,
+    "If this was not you or your team, change SUPPORT_ACCESS_PASSWORD on the server.",
+  ];
+  await sendEmail({
+    to: SUPPORT_EMAIL,
+    subject: "Support console locked: 3 wrong passwords",
+    text: lines.join("\n\n"),
+    html: lines.map((line) => `<p style="font-family: sans-serif;">${escapeHtml(line)}</p>`).join(""),
+  });
+}
+
+export async function sendPasswordResetEmail(to: string, resetUrl: string) {
+  await sendEmail({
+    to,
+    subject: "Reset your Excavator Manager password",
+    text: `We received a request to reset your password.\n\nReset it here (valid for 1 hour):\n${resetUrl}\n\nIf you didn't request this, you can safely ignore this email — your password won't change.`,
+    html: `
         <div style="font-family: -apple-system, Segoe UI, Roboto, sans-serif; max-width: 480px; margin: 0 auto; color: #17212b;">
           <div style="background: linear-gradient(90deg, #f4a910, #f6b51e); padding: 20px 24px; border-radius: 12px 12px 0 0;">
             <span style="font-size: 18px; font-weight: 800; color: #1a1207;">Excavator Manager</span>
@@ -51,11 +85,5 @@ export async function sendPasswordResetEmail(to: string, resetUrl: string) {
           </div>
         </div>
       `,
-    }),
   });
-
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`Resend API error (${res.status}): ${body}`);
-  }
 }

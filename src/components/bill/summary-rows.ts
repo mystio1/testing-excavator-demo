@@ -1,4 +1,6 @@
 /** Shapes and arithmetic of the Daily Summary bill template (shared by server and client). */
+import { directTools, type DirectTool } from "@/lib/direct-tools";
+import { lineAmountRupees } from "./money-preview";
 
 export const BILL_TEMPLATES = ["STANDARD", "DAILY_SUMMARY"] as const;
 export type BillTemplate = (typeof BILL_TEMPLATES)[number];
@@ -52,7 +54,7 @@ const iso = (d: Date) => {
 };
 
 /** Rows for a bill that is not saved yet (Preview): one per line — there are no day readings to
- * split into until the bill exists — or Bucket / Breaker rows for a direct bill. */
+ * split into until the bill exists — or one per tool for a direct bill. */
 export function rowsFromLines(bill: {
   isDirect?: boolean;
   items: { excavatorName: string; attachment?: string | null; fromDate: Date; toDate: Date; hours: number; ratePerHour: number; amount: number }[];
@@ -63,18 +65,12 @@ export function rowsFromLines(bill: {
   bucketRate?: number | null;
   breakerHours?: number | null;
   breakerRate?: number | null;
+  otherTools?: DirectTool[] | null;
 }): SummaryRow[] {
   if (bill.isDirect) {
     const from = bill.fromDate ? iso(bill.fromDate) : "";
     const to = bill.toDate ? iso(bill.toDate) : from;
-    return (
-      [
-        ["Bucket", bill.bucketHours ?? 0, bill.bucketRate ?? 0],
-        ["Breaker", bill.breakerHours ?? 0, bill.breakerRate ?? 0],
-      ] as const
-    )
-      .filter(([, h]) => h > 0)
-      .map(([type, hours, rate]) => ({
+    return directTools(bill).map(({ name: type, hours, rate }) => ({
         date: from,
         toDate: to !== from ? to : null,
         machine: bill.excavatorName ?? "",
@@ -82,7 +78,7 @@ export function rowsFromLines(bill: {
         stop: null,
         hours,
         rate,
-        amount: Math.round(hours * rate * 100) / 100,
+        amount: lineAmountRupees(hours, rate),
         type,
         diesel: null,
       }));

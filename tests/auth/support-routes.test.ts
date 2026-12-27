@@ -7,9 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 const mocks = vi.hoisted(() => ({
   signIn: vi.fn(),
   auth: vi.fn(),
-  /** Stands in for the limiter on the support login's rule set only (see below). */
-  supportThrottle: vi.fn(),
-  refund: vi.fn(async () => {}),
+  trySupportPassword: vi.fn(),
 }));
 const { AuthError } = vi.hoisted(() => {
   class AuthError extends Error {
@@ -20,18 +18,12 @@ const { AuthError } = vi.hoisted(() => {
 vi.mock("next-auth", () => ({ AuthError }));
 vi.mock("@/lib/auth", () => ({ signIn: mocks.signIn, auth: mocks.auth }));
 
-// The support login's rule set includes ONE platform-wide counter (`support-login:global`,
-// 30 failed/day). A test must not burn the real one, so that single call is intercepted; every
-// other limiter in this file is the real DB-backed one.
-vi.mock("@/lib/auth-throttle", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/auth-throttle")>();
-  return {
-    ...actual,
-    enforceAuthLimits: vi.fn(async (rules: Parameters<typeof actual.enforceAuthLimits>[0]) =>
-      rules.some((r) => r.key === "support-login:global") ? mocks.supportThrottle(rules) : actual.enforceAuthLimits(rules),
-    ),
-  };
-});
+// The console has ONE platform-wide lock. This file must not trip the real one, so it is
+// replaced here; tests/auth/support-lock.test.ts covers it against the database.
+vi.mock("@/lib/support-lock", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/support-lock")>()),
+  trySupportPassword: mocks.trySupportPassword,
+}));
 
 import { POST as clearDataPOST } from "@/app/api/support/clear-data/route";
 import { GET as businessesGET } from "@/app/api/support/businesses/route";
@@ -40,7 +32,6 @@ import { POST as impersonatePOST } from "@/app/api/support/impersonate/route";
 import { POST as limitsPOST } from "@/app/api/support/limits/route";
 import { POST as loginPOST } from "@/app/api/support/login/route";
 import { POST as logoutPOST } from "@/app/api/support/logout/route";
-import { rateLimitedError, supportLoginRules } from "@/lib/auth-throttle";
 import { db } from "@/lib/db";
 import { createSupportSession, hashSupportToken, verifySupportToken } from "@/lib/supportTokens";
 import { cleanupTenant, createTenant, fakeRequest, type TestTenant } from "../helpers/tenant";
@@ -87,9 +78,10 @@ afterAll(async () => {
 beforeEach(() => {
   process.env.SUPPORT_ACCESS_PASSWORD = PASSWORD;
   mocks.signIn.mockReset();
-  mocks.refund.mockClear();
-  mocks.supportThrottle.mockReset();
-  mocks.supportThrottle.mockResolvedValue({ allowed: true, refund: mocks.refund });
+  mocks.trySupportPassword.mockReset();
+  mocks.trySupportPassword.mockImplementation(async (isCorrect: () => boolean) =>
+    isCorrect() ? { outcome: "ok" } : { outcome: "wrong", triesLeft: 2 },
+  );
 });
 
 afterEach(async () => {
@@ -101,14 +93,13 @@ describe("POST /api/support/login", () => {
     delete process.env.SUPPORT_ACCESS_PASSWORD;
     const res = await loginPOST(call("/api/support/login", { password: "anything" }), undefined);
     expect(res.status).toBe(404);
-    expect(mocks.supportThrottle).not.toHaveBeenCalled();
+    expect(mocks.trySupportPassword).not.toHaveBeenCalled();
   });
 
-  it("a wrong password is a 401 and is NOT refunded (it counts as a failed guess)", async () => {
+  it("a wrong password is a 401 that says how many tries are left", async () => {
     const res = await loginPOST(call("/api/support/login", { password: "wrong" }), undefined);
     expect(res.status).toBe(401);
-    expect(await res.json()).toMatchObject({ code: "UNAUTHORIZED", error: "Incorrect password" });
-    expect(mocks.refund).not.toHaveBeenCalled();
+    expect(await res.json()).toMatchObject({ code: "UNAUTHORIZED", error: expect.stringMatching(/^Incorrect password\. 2 tries left/) });
   });
 
   it("the right password opens a DB-backed one-hour session and returns the token (response keys unchanged)", async () => {
@@ -126,27 +117,15 @@ describe("POST /api/support/login", () => {
     expect(row.expiresAt.getTime() - before).toBeGreaterThan(59 * 60_000);
     expect(row.expiresAt.getTime() - before).toBeLessThanOrEqual(61 * 60_000);
     expect(await verifySupportToken(body.token)).toBe(true);
-    expect(mocks.refund).toHaveBeenCalledTimes(1); // a correct password is not a failed guess
   });
 
-  it("is throttled with the strict rule set: 3/15min per IP (real client IP, not the spoofed prefix) + 30 failed/day global", async () => {
-    mocks.supportThrottle.mockRejectedValue(rateLimitedError(600));
-    const ip = freshIp();
-    const res = await loginPOST(call("/api/support/login", { password: PASSWORD }, undefined, ip), undefined);
-    expect(res.status).toBe(429);
-    expect(res.headers.get("Retry-After")).toBe("600");
-    expect(await res.json()).toMatchObject({ code: "RATE_LIMITED" });
-
-    const rules = mocks.supportThrottle.mock.calls[0][0];
-    expect(rules).toEqual(supportLoginRules(ip));
-    expect(rules[0].key).toBe(`support-login:ip:${ip}`);
-  });
-
-  it("a throttled login never reveals whether the password was right (no session is created)", async () => {
-    mocks.supportThrottle.mockRejectedValue(rateLimitedError(600));
+  it("a locked console never reveals whether the password was right (no session is created)", async () => {
+    mocks.trySupportPassword.mockResolvedValue({ outcome: "locked", retryAfterSec: 600, lockedUntil: new Date(), justLocked: false });
     const count = await db.supportSession.count();
     const res = await loginPOST(call("/api/support/login", { password: PASSWORD }), undefined);
     expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("600");
+    expect(await res.json()).toMatchObject({ code: "RATE_LIMITED" });
     expect(await db.supportSession.count()).toBe(count);
   });
 

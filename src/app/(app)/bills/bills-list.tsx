@@ -24,6 +24,8 @@ function prefetchBill(id: string) {
 const STATUS_LABEL: Record<string, { label: string; className: string }> = {
   PAID: { label: "Paid", className: "bg-emerald-700 text-white" },
   PARTIAL: { label: "Partially Paid", className: "bg-idle text-idle-foreground" },
+  DRAFT: { label: "Draft", className: "bg-amber-100 text-amber-900" },
+  CANCELLED: { label: "Cancelled", className: "bg-muted text-foreground" },
   UNPAID: { label: "Unpaid", className: "bg-destructive/10 text-red-700 dark:text-red-400" },
 };
 
@@ -35,6 +37,7 @@ type BillListItem = {
   totalAmount: number;
   paidAmount: number;
   status: string;
+  lifecycle: string;
   customer: { name: string; companyName: string | null };
   excavator: { name: string; machineNumber: string | null } | null;
   items: { siteName: string; excavator: { name: string; machineNumber: string | null } }[];
@@ -78,7 +81,8 @@ export function BillsList({
       )}
 
       {filtered.map((bill) => {
-        const status = STATUS_LABEL[bill.status] ?? STATUS_LABEL.UNPAID;
+        const issued = bill.lifecycle === "ISSUED";
+        const status = STATUS_LABEL[issued ? bill.status : bill.lifecycle] ?? STATUS_LABEL.UNPAID;
         // Whole paise, so 0.3 - 0.1 style float dust can never show as "pending".
         const pending = fromPaise(toPaise(bill.totalAmount) - toPaise(bill.paidAmount));
         return (
@@ -112,7 +116,7 @@ export function BillsList({
                   <span className="text-muted-foreground">{formatDate(bill.billDate)}</span>
                   <span className="font-semibold">{formatCurrency(bill.totalAmount)}</span>
                 </div>
-                {pending > 0.01 && (
+                {issued && pending > 0.01 && (
                   <p className="text-right text-sm font-medium text-red-700 dark:text-red-400">
                     {formatCurrency(pending)} pending
                   </p>

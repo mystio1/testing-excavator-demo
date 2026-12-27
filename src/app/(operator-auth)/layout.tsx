@@ -2,9 +2,12 @@
 
 import { useEffect } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { apiFetch, ApiError } from "@/lib/api-client";
+import { isOffline, parseSnapshot, readSnapshot } from "@/lib/operator-outbox";
 import { ExcavatorLogo } from "@/components/excavator-logo";
+import { SUPPORT_EMAIL } from "@/lib/support-contact";
 
 export default function OperatorAuthLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -16,6 +19,7 @@ export default function OperatorAuthLayout({ children }: { children: React.React
     apiFetch("/api/operator/layout")
       .then(() => router.replace("/operator"))
       .catch((err) => {
+        if (isOffline(err) && parseSnapshot(readSnapshot())) router.replace("/operator");
         if (!(err instanceof ApiError && err.status === 401)) {
           console.error("Session check failed:", err);
         }
@@ -50,6 +54,9 @@ export default function OperatorAuthLayout({ children }: { children: React.React
           </div>
         </div>
         <div className="w-full max-w-sm animate-fade-in-up">{children}</div>
+        <Link href="/help" className="mt-5 py-2 text-center text-sm font-semibold underline-offset-4 hover:underline">
+          24/7 support: {SUPPORT_EMAIL}
+        </Link>
       </main>
     </div>
   );

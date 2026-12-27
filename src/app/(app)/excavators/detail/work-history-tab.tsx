@@ -1,6 +1,8 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { PenLine } from "lucide-react";
 import useSWR from "swr";
 import useSWRInfinite, { unstable_serialize } from "swr/infinite";
 import type { listWorkHistory } from "@/lib/services/workSessions";
@@ -168,6 +170,14 @@ export function WorkHistoryTab({ excavatorId }: { excavatorId: string }) {
                 </>
               )}
             </div>
+
+            <Link
+              href={`/excavators/detail/slip?id=${session.id}&machine=${excavatorId}`}
+              className="mt-2 flex min-h-11 items-center gap-2 self-start text-sm font-semibold text-primary-text"
+            >
+              <PenLine aria-hidden className="size-4" />
+              {session.signedAt ? `Work slip, signed by ${session.signedBy}` : "Work slip and customer signature"}
+            </Link>
 
             {session.dailyLogs.length > 0 && (
               <div className="mt-2 flex flex-col border-t pt-2">

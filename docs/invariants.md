@@ -25,9 +25,9 @@ npm run audit:integrity -- --json            # for a scheduled job
 | `bill-paid-equals-payments` | `Bill.paidAmount` = sum of that bill's payments | error |
 | `bill-status-matches-amounts` | status is UNPAID when paid ≤ 0, PAID when paid ≥ total, else PARTIAL | error |
 | `bill-paid-within-total` | 0 ≤ paid ≤ total on every bill; every payment is > 0 | error |
-| `bill-subtotal-equals-items` | normal bill: subtotal = sum of line amounts | error |
+| `bill-subtotal-equals-items` | normal bill: subtotal = sum of line amounts, plus the other items (`customItems`, each ROUND(qty × rate, 2)) | error |
 | `bill-item-amount` | line amount = ROUND(hours × rate, 2) | error |
-| `bill-total-formula` | total = taxable + CGST + SGST + IGST (− diesel advance on direct bills); taxable = subtotal + charges − discount (direct bills: subtotal + transport) | error |
+| `bill-total-formula` | total = taxable + CGST + SGST + IGST − diesel advance − deducted charges + round off; taxable = subtotal + added charges − discount (direct bills: subtotal + transport if added). A charge with its `deduct…` flag set is deducted, never taxed | error |
 | `direct-bill-subtotal` | direct bill subtotal = bucket line + breaker line, each rounded | error |
 | `bill-gst-amount` | GST bill: CGST + SGST = ROUND(taxable × rate / 100, 2); non-GST bill carries no tax | error |
 
@@ -101,6 +101,15 @@ verified from a data snapshot, so `audit:integrity` does not check them.
 | A bill has at most 1000 rows | `src/lib/validation/bill.ts` (`MAX_BILL_ROWS`) | `tests/bills/limits.test.ts` |
 | A business cannot create more bills per day than its plan allows (`maxBillsPerDay`, set by support only) | `bills.ts` (`checkDailyBillLimit`) | `tests/bills/limits.test.ts` |
 | Server-owned fields (tenant, totals, paid, status, version, archive flag, login/PIN fields, frozen, limits) cannot be set from a request body | request schemas + services | `tests/security/mass-assignment.test.ts`, a static guard in `tests/unit/route-inventory.test.ts` |
+| Drafts and cancelled bills count nowhere: every total, report and reminder reads bills through `LIVE_BILL` | `src/lib/services/billLifecycle.ts` | `tests/bills/complete-billing.test.ts` |
+| A draft gets its real number when it is issued. Numbers come from one locked `BillNumberSequence` row per business and series; GST invoices restart every financial year (`INV/26-27/0001`) | `billNumbers.ts` | `tests/bills/complete-billing.test.ts` |
+| A cancelled bill never changes again and releases its work records; a bill with payments cannot be cancelled | `bills.ts` (`cancelBill`) | `tests/bills/complete-billing.test.ts` |
+| Work the customer signed is locked until the signature is removed, and the signature cannot be removed while an issued bill rests on it | `lockOwnedSession` in `workSessions.ts`, `workSlips.ts` | `tests/bills/complete-billing.test.ts` |
+| Changing a theme never changes a bill's number, items, tax or total; Settings changes never reach an issued bill | `setBillBranding`, `updateBillBranding` | `tests/bills/complete-billing.test.ts` |
+| Three wrong passwords lock the support console for one hour, for everyone, even when guesses arrive together | `support-lock.ts` | `tests/auth/support-lock.test.ts` |
+| A deleted business can be restored for 15 days; after that every one of its records is removed, and no one else's | `support.ts` (`changeRecovery`), `purgeExpired.ts` | `tests/fleet/interval-recovery.test.ts`, `tests/backup/backup.test.ts` |
+| Work an operator entered without a network is recorded once, in order, and is never dropped without the operator removing it | `operator-outbox.ts`, `idempotency.ts` | `tests/unit/operator-outbox.test.ts`, `tests/operator-money/offline-entries-route.test.ts` |
+| Premium looks are refused by the server on the free plan (403 `PREMIUM_REQUIRED`); only support can change `Business.plan` | `bill-themes.ts` (`premiumFeatures`), `support.ts` | `tests/bills/complete-billing.test.ts` |
 | Reordering machines and freezing/unfreezing a business are serialized per business, so two simultaneous requests cannot interleave into a mixed order or audit a stale "before" state | `lockBusiness` in `src/lib/tx.ts` | `tests/bills/concurrency-more.test.ts` |
 
 ## What this does not cover

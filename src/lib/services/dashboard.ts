@@ -1,10 +1,11 @@
-import { hiresFor, hireTotal } from "./monthly";
+import { getMonthlyAlerts, hiresFor, hireTotal } from "./monthly";
 import { db } from "@/lib/db";
 import { dec, round2, sum, toNumber } from "@/lib/money";
+import { LIVE_BILL } from "@/lib/services/billLifecycle";
 import { billTotalsByCustomer } from "@/lib/services/financials";
 import { getDieselLitresByMachine, getSiteTotals, getWorkTotals } from "@/lib/services/siteAnalysis";
 import { computeServiceStatus, latestBasic } from "@/lib/services/serviceStatus";
-import { getSalaryBreakdownForMonth, getTotalSalaryDue } from "@/lib/services/salary";
+import { getSalaryCostsForMonth, getTotalSalaryDue } from "@/lib/services/salary";
 import { currentMonthRange } from "@/lib/utils/dates";
 
 const TREND_MONTHS = 6;
@@ -173,7 +174,7 @@ export async function getAlerts(businessId: string) {
       getComponentMaintenanceAlerts(businessId),
     ]);
 
-  const alerts: { level: "warning" | "danger"; message: string; href: string }[] = [];
+  const alerts: { level: "warning" | "danger"; message: string; href: string }[] = await getMonthlyAlerts(businessId);
   if (pendingLogsCount > 0) {
     alerts.push({
       level: "warning",
@@ -226,49 +227,110 @@ export async function getAlerts(businessId: string) {
   return alerts;
 }
 
-/** Backs the "Hours This Month" card's View Detail dialog — per-machine
- * breakdown of hours worked and which attachment(s) were reported in use,
- * for whichever WorkSessions overlap the current month. */
-export async function getMachineHoursDetail(businessId: string, range?: DashboardRange) {
-  const { from: start, to: end } = resolveRange(range);
-  const excavators = await db.excavator.findMany({
-    where: { businessId, isArchived: false },
-    select: {
-      id: true,
-      name: true,
-      machineNumber: true,
-      workSessions: {
-        where: {
-          status: "COMPLETED",
-          OR: [{ startDate: { gte: start, lte: end } }, { endDate: { gte: start, lte: end } }],
-        },
-        select: { totalHours: true, attachment: true },
+/** The readings a job's hours come from (as in Site Analysis). A job without any is counted on its own totalHours. */
+export const JOB_READINGS = { status: { in: ["APPROVED", "PENDING"] }, kind: "WORK" };
+
+type DayHours = { at: Date; hours: number; excavatorId: string; attachment: string | null };
+
+/**
+ * Hours worked inside the range, one entry per day. The Hours card, its Detail and the hours chart
+ * all add up these same entries, so they always agree.
+ *
+ * Approved daily logs count on their own date (an operator's reading counts once it is approved,
+ * like everywhere else). A job recorded straight off the hour meter has no work reading
+ * and so no per-day figures: its hours are spread evenly over the days it ran, and only the days
+ * inside the range count.
+ */
+async function getDayHours(businessId: string, range: DashboardRange): Promise<DayHours[]> {
+  const { from, to } = range;
+  const [logs, jobs] = await Promise.all([
+    db.dailyWorkLog.findMany({
+      where: { status: "APPROVED", workSession: { businessId }, date: { gte: from, lte: to } },
+      select: { date: true, hoursWorked: true, attachment: true, workSession: { select: { excavatorId: true, attachment: true } } },
+    }),
+    db.workSession.findMany({
+      where: {
+        businessId,
+        dailyLogs: { none: JOB_READINGS },
+        totalHours: { gt: 0 },
+        startDate: { lte: to },
+        OR: [{ startDate: { gte: from } }, { endDate: { gte: from } }],
       },
-    },
-    orderBy: { name: "asc" },
-  });
+      select: { startDate: true, endDate: true, totalHours: true, excavatorId: true, attachment: true },
+    }),
+  ]);
+  const entries: DayHours[] = logs.map((l) => ({
+    at: l.date,
+    hours: l.hoursWorked,
+    excavatorId: l.workSession.excavatorId,
+    attachment: l.attachment ?? l.workSession.attachment,
+  }));
+  for (const { startDate, endDate, totalHours, excavatorId, attachment } of jobs) {
+    const start = startDate.getTime();
+    const days = Math.max(1, Math.round(((endDate ?? startDate).getTime() - start) / DAY) + 1);
+    for (let i = 0; i < days; i++) {
+      const at = new Date(start + i * DAY);
+      if (at >= from && at <= to) entries.push({ at, hours: totalHours / days, excavatorId, attachment });
+    }
+  }
+  return entries;
+}
+
+const roundHours = (hours: number) => Math.round(hours * 100) / 100;
+const totalHours = (entries: DayHours[]) => roundHours(entries.reduce((n, e) => n + e.hours, 0));
+
+/** Backs the Hours card's Detail dialog: hours per machine in the range, and which attachment(s)
+ * they were worked with. */
+export async function getMachineHoursDetail(businessId: string, range?: DashboardRange) {
+  const [entries, excavators] = await Promise.all([
+    getDayHours(businessId, resolveRange(range)),
+    db.excavator.findMany({
+      where: { businessId, isArchived: false },
+      select: { id: true, name: true, machineNumber: true },
+      orderBy: { name: "asc" },
+    }),
+  ]);
 
   return excavators.map((e) => {
+    const own = entries.filter((x) => x.excavatorId === e.id);
     const byAttachment = new Map<string, number>();
-    for (const s of e.workSessions) {
-      const key = s.attachment?.trim() || "No attachment reported";
-      byAttachment.set(key, (byAttachment.get(key) ?? 0) + s.totalHours);
+    for (const x of own) {
+      const key = x.attachment?.trim() || "No attachment reported";
+      byAttachment.set(key, (byAttachment.get(key) ?? 0) + x.hours);
     }
     return {
-      id: e.id,
-      name: e.name,
-      machineNumber: e.machineNumber,
-      hours: Math.round(e.workSessions.reduce((sum, s) => sum + s.totalHours, 0) * 100) / 100,
-      // Hours broken down by whichever attachment(s) were actually reported
-      // in use — a machine that only ever ran one attachment this month
-      // (e.g. always "Chain") naturally ends up with a single-row
-      // breakdown, not a forced Bucket/Breaker split.
+      ...e,
+      hours: totalHours(own),
+      // Only the attachments actually reported in use, never a forced Bucket/Breaker split.
       breakdown: [...byAttachment.entries()]
-        .map(([attachment, hours]) => ({ attachment, hours: Math.round(hours * 100) / 100 }))
+        .map(([attachment, hours]) => ({ attachment, hours: roundHours(hours) }))
         .sort((a, b) => b.hours - a.hours),
     };
   });
 }
+
+/** Up to this many days a chart shows one point per day, above it one per month. */
+const DAILY_CHART_DAYS = 62;
+
+/** The points of a chart over the range. The first and last month are cut to the range. */
+function chartPoints({ from, to }: DashboardRange) {
+  const daily = rangeDays({ from, to }) <= DAILY_CHART_DAYS;
+  const withYear = !daily && from.getUTCFullYear() !== to.getUTCFullYear();
+  const points: (DashboardRange & { label: string })[] = [];
+  for (let start = from; start <= to; ) {
+    const next = daily ? start.getTime() + DAY : Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1);
+    const label = start.toLocaleDateString("en-IN", {
+      timeZone: "UTC",
+      month: "short",
+      ...(daily ? { day: "numeric" } : {}),
+      ...(withYear ? { year: "2-digit" } : {}),
+    });
+    points.push({ from: start, to: new Date(Math.min(next - 1, to.getTime())), label });
+    start = new Date(next);
+  }
+  return points;
+}
+const inPoint = (at: Date, p: DashboardRange) => at >= p.from && at <= p.to;
 
 /** Calendar day, with the time dropped — month buckets are day-based. */
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -281,7 +343,12 @@ function getTrendMonths() {
   });
 }
 
-export async function getMonthlyHoursTrend(businessId: string) {
+/** Hours chart: over the range, or the last 6 months without one (older apps). */
+export async function getMonthlyHoursTrend(businessId: string, range?: DashboardRange) {
+  if (range) {
+    const entries = await getDayHours(businessId, range);
+    return chartPoints(range).map((p) => ({ month: p.label, hours: totalHours(entries.filter((e) => inPoint(e.at, p))) }));
+  }
   const months = getTrendMonths();
   const rangeStart = new Date(months[0].year, months[0].month, 1);
   const last = months[months.length - 1]!;
@@ -289,17 +356,17 @@ export async function getMonthlyHoursTrend(businessId: string) {
 
   const [logs, sessionsWithoutLogs] = await Promise.all([
     db.dailyWorkLog.findMany({
-      where: { workSession: { businessId }, date: { gte: rangeStart } },
+      where: { status: "APPROVED", workSession: { businessId }, date: { gte: rangeStart } },
       select: { date: true, hoursWorked: true },
     }),
     // A job billed straight off the start/end hour meter never gets a daily
     // log, so the query above cannot see it — counting only logs leaves this
-    // chart flat for an owner who records work that way, while the Hours This
-    // Month card (getHoursForSessionsOverlappingRange) counts both sources.
+    // chart flat for an owner who records work that way, while the Hours card
+    // (getDayHours) counts both sources.
     db.workSession.findMany({
       where: {
         businessId,
-        dailyLogs: { none: {} },
+        dailyLogs: { none: JOB_READINGS },
         totalHours: { gt: 0 },
         startDate: { lt: rangeEnd },
       },
@@ -333,12 +400,27 @@ export async function getMonthlyHoursTrend(businessId: string) {
   });
 }
 
-export async function getMonthlyRevenueTrend(businessId: string) {
+/** Revenue chart: bills by bill date plus monthly rental, like the Revenue card. Over the range, or
+ * the last 6 months without one (older apps). */
+export async function getMonthlyRevenueTrend(businessId: string, range?: DashboardRange) {
+  if (range) {
+    const [allHires, rangeBills] = await Promise.all([
+      hiresFor(businessId),
+      db.bill.findMany({
+        where: { businessId, ...LIVE_BILL, billDate: { gte: range.from, lte: range.to } },
+        select: { billDate: true, totalAmount: true },
+      }),
+    ]);
+    return chartPoints(range).map((p) => {
+      const billed = sum(rangeBills.filter((b) => inPoint(b.billDate, p)).map((b) => b.totalAmount));
+      return { month: p.label, revenue: round2(billed.plus(hireTotal(allHires, p.from, p.to))).toNumber() };
+    });
+  }
   const months = getTrendMonths();
   const hires = await hiresFor(businessId);
   const rangeStart = new Date(months[0].year, months[0].month, 1);
   const bills = await db.bill.findMany({
-    where: { businessId, billDate: { gte: rangeStart } },
+    where: { businessId, ...LIVE_BILL, billDate: { gte: rangeStart } },
     select: { billDate: true, totalAmount: true },
   });
 
@@ -351,34 +433,6 @@ export async function getMonthlyRevenueTrend(businessId: string) {
     const rental = hireTotal(hires, new Date(Date.UTC(year, month, 1)), new Date(Date.UTC(year, month + 1, 0)));
     return { month: label, revenue: round2(revenue.plus(rental)).toNumber() };
   });
-}
-
-/**
- * Sessions with daily logs are counted from those logs (bounded to the
- * range). Sessions billed straight off the start/end hour meter — no daily
- * log ever entered — have no per-day breakdown to bound, so their full
- * totalHours counts whenever the session itself overlaps the range. Either
- * path contributes each session's hours exactly once.
- */
-async function getHoursForSessionsOverlappingRange(businessId: string, start: Date, end: Date) {
-  const [loggedAgg, sessionsWithoutLogs] = await Promise.all([
-    db.dailyWorkLog.aggregate({
-      where: { workSession: { businessId }, date: { gte: start, lte: end } },
-      _sum: { hoursWorked: true },
-    }),
-    db.workSession.findMany({
-      where: {
-        businessId,
-        dailyLogs: { none: {} },
-        OR: [{ startDate: { gte: start, lte: end } }, { endDate: { gte: start, lte: end } }],
-      },
-      select: { totalHours: true },
-    }),
-  ]);
-
-  const loggedHours = loggedAgg._sum.hoursWorked ?? 0;
-  const directHours = sessionsWithoutLogs.reduce((sum, s) => sum + s.totalHours, 0);
-  return Math.round((loggedHours + directHours) * 100) / 100;
 }
 
 function percentChange(current: number, previous: number): number | null {
@@ -417,6 +471,7 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
     componentAlerts,
     siteTotals,
     receivedInRangeAgg,
+    workInRange,
   ] = await Promise.all([
     db.business.findUniqueOrThrow({
       where: { id: businessId },
@@ -431,14 +486,15 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
     // Sums the actual work-session hours (not just DailyWorkLog rows) so a
     // session billed straight off the start/end hour meter — with no daily
     // log ever entered — still counts, instead of silently reading as 0.
-    getHoursForSessionsOverlappingRange(businessId, start, end),
-    getHoursForSessionsOverlappingRange(businessId, lastMonthStart, lastMonthEnd),
+    getDayHours(businessId, { from: start, to: end }).then(totalHours),
+    getDayHours(businessId, { from: lastMonthStart, to: lastMonthEnd }).then(totalHours),
     db.bill.aggregate({
-      where: { businessId, billDate: { gte: start, lte: end } },
-      _sum: { totalAmount: true },
+      where: { businessId, ...LIVE_BILL, billDate: { gte: start, lte: end } },
+      _sum: { totalAmount: true, paidAmount: true, cgst: true, sgst: true, igst: true },
+      _count: true,
     }),
     db.bill.aggregate({
-      where: { businessId, billDate: { gte: lastMonthStart, lte: lastMonthEnd } },
+      where: { businessId, ...LIVE_BILL, billDate: { gte: lastMonthStart, lte: lastMonthEnd } },
       _sum: { totalAmount: true },
     }),
     db.payment.aggregate({
@@ -448,12 +504,12 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
     // Totals of every unpaid/partial bill, summed in the database (exact
     // NUMERIC arithmetic) instead of loading each bill row.
     db.bill.aggregate({
-      where: { businessId, status: { in: ["UNPAID", "PARTIAL"] } },
+      where: { businessId, ...LIVE_BILL, status: { in: ["UNPAID", "PARTIAL"] } },
       _sum: { totalAmount: true, paidAmount: true },
       _count: true,
     }),
     db.customer.count({ where: { businessId, isArchived: false } }),
-    db.bill.aggregate({ where: { businessId }, _sum: { totalAmount: true }, _count: true }),
+    db.bill.aggregate({ where: { businessId, ...LIVE_BILL }, _sum: { totalAmount: true }, _count: true }),
     db.dailyWorkLog.count({ where: { status: "PENDING", workSession: { businessId } } }),
     db.operatorWorkRequest.count({ where: { status: "PENDING", businessId } }),
     db.operatorWorkRequest.findMany({
@@ -476,6 +532,7 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
       where: { businessId, date: { gte: start, lte: end } },
       _sum: { amount: true },
     }),
+    getWorkTotals(businessId, start, end),
   ]);
 
   const hires = await hiresFor(businessId);
@@ -503,6 +560,26 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
   /** Of that total, what has not been collected — the figure Site Analysis
    * calls Pending, over the whole business. */
   const pendingAmount = round2(dec(totalRevenueAllTime).minus(dec(amountReceived))).toNumber();
+  // The same two figures for the window: its bills, its unbilled work and its rent. Pending takes off
+  // what was paid on THOSE bills (whenever it was paid), so a payment for an older bill cannot make
+  // it negative. Over all time both equal the all-time figures above.
+  const totalAmountInRange = round2(dec(revenueThisMonth).plus(dec(workInRange.unbilledRevenue))).toNumber();
+  const pendingAmountInRange = round2(dec(totalAmountInRange).minus(dec(revenueAgg._sum.paidAmount))).toNumber();
+  const billedInRange = round2(revenueAgg._sum.totalAmount);
+  const gstInRange = round2(sum([revenueAgg._sum.cgst, revenueAgg._sum.sgst, revenueAgg._sum.igst]));
+  /** The parts of the two figures above, for the card's Detail:
+   * billedBeforeGst + gst = billed; billed + rental + unbilled = total; total - paid = pending. */
+  const totalAmountDetail = {
+    billsCount: revenueAgg._count,
+    billed: billedInRange.toNumber(),
+    billedBeforeGst: round2(billedInRange.minus(gstInRange)).toNumber(),
+    gst: gstInRange.toNumber(),
+    rental: round2(dec(revenueThisMonth).minus(billedInRange)).toNumber(),
+    unbilled: round2(workInRange.unbilledRevenue).toNumber(),
+    unbilledHours: workInRange.unbilledHours,
+    unpricedHours: workInRange.unpricedHours,
+    paid: round2(revenueAgg._sum.paidAmount).toNumber(),
+  };
   const revenueTrendPct = percentChange(revenueThisMonth, revenueLastMonth);
   const hoursTrendPct = percentChange(hoursThisMonth, hoursLastMonth);
 
@@ -551,13 +628,16 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
     billedRevenueAllTime: billedAllTime,
     unbilledRevenueAllTime: round2(dec(siteTotals.unbilledRevenue).plus(rentalAllTime)).toNumber(),
     pendingAmount,
+    totalAmountInRange,
+    pendingAmountInRange,
+    totalAmountDetail,
     totalBillsCount: allTimeAgg._count,
     upcomingServices: excavatorsWithStatus.filter((e) => e.serviceStatus.dueSoon).length,
     operatorSalaryDue: toNumber(operatorSalaryDue),
     pendingApprovalsCount: pendingLogsCount + pendingWorkRequestsCount,
   };
 
-  const alerts: { level: "warning" | "danger"; message: string; href: string }[] = [];
+  const alerts: { level: "warning" | "danger"; message: string; href: string }[] = await getMonthlyAlerts(businessId);
   if (pendingLogsCount > 0) {
     alerts.push({
       level: "warning",
@@ -611,12 +691,16 @@ export type ActivityEvent = {
 
 /** A merged, most-recent-first feed built from real rows across WorkSession,
  * Bill and Payment — no fabricated clock-time events, just what's genuinely
- * on record (dated to the day; exact time-of-day isn't tracked). */
-export async function getRecentActivity(businessId: string, limit = 8): Promise<ActivityEvent[]> {
+ * on record (dated to the day; exact time-of-day isn't tracked).
+ *
+ * With a range, events are picked and dated by the day they are FOR (work, bill or payment date),
+ * like every other figure of the range. Without one, by when they were entered. */
+export async function getRecentActivity(businessId: string, limit = 8, range?: DashboardRange): Promise<ActivityEvent[]> {
+  const dates = range && { gte: range.from, lte: range.to };
   const [started, stopped, bills, payments] = await Promise.all([
     db.workSession.findMany({
-      where: { businessId },
-      orderBy: { createdAt: "desc" },
+      where: { businessId, startDate: dates },
+      orderBy: range ? [{ startDate: "desc" }, { createdAt: "desc" }] : { createdAt: "desc" },
       take: limit,
       select: {
         id: true,
@@ -628,22 +712,22 @@ export async function getRecentActivity(businessId: string, limit = 8): Promise<
       },
     }),
     db.workSession.findMany({
-      where: { businessId, status: "COMPLETED" },
-      orderBy: { updatedAt: "desc" },
+      where: { businessId, status: "COMPLETED", endDate: dates },
+      orderBy: range ? [{ endDate: "desc" }, { updatedAt: "desc" }] : { updatedAt: "desc" },
       take: limit,
-      select: { id: true, updatedAt: true, totalHours: true, excavator: { select: { name: true } }, customer: { select: { name: true } } },
+      select: { id: true, updatedAt: true, endDate: true, totalHours: true, excavator: { select: { name: true } }, customer: { select: { name: true } } },
     }),
     db.bill.findMany({
-      where: { businessId },
-      orderBy: { createdAt: "desc" },
+      where: { businessId, ...LIVE_BILL, billDate: dates },
+      orderBy: range ? [{ billDate: "desc" }, { createdAt: "desc" }] : { createdAt: "desc" },
       take: limit,
-      select: { id: true, createdAt: true, billNumber: true, totalAmount: true, customer: { select: { name: true } } },
+      select: { id: true, createdAt: true, billDate: true, billNumber: true, totalAmount: true, customer: { select: { name: true } } },
     }),
     db.payment.findMany({
-      where: { businessId },
-      orderBy: { createdAt: "desc" },
+      where: { businessId, date: dates },
+      orderBy: range ? [{ date: "desc" }, { createdAt: "desc" }] : { createdAt: "desc" },
       take: limit,
-      select: { id: true, createdAt: true, amount: true, bill: { select: { billNumber: true, customer: { select: { name: true } } } } },
+      select: { id: true, createdAt: true, date: true, amount: true, bill: { select: { billNumber: true, customer: { select: { name: true } } } } },
     }),
   ]);
 
@@ -653,28 +737,28 @@ export async function getRecentActivity(businessId: string, limit = 8): Promise<
       kind: "work-started" as const,
       message: `${s.excavator.name} started work for ${s.customer.name}`,
       detail: s.site.name,
-      at: s.createdAt,
+      at: range ? s.startDate : s.createdAt,
     })),
     ...stopped.map((s) => ({
       id: `stop-${s.id}`,
       kind: "work-stopped" as const,
       message: `${s.excavator.name} finished a job for ${s.customer.name}`,
       detail: `${s.totalHours} hrs total`,
-      at: s.updatedAt,
+      at: (range && s.endDate) || s.updatedAt,
     })),
     ...bills.map((b) => ({
       id: `bill-${b.id}`,
       kind: "bill" as const,
       message: `Bill ${b.billNumber} generated for ${b.customer.name}`,
       detail: `₹${toNumber(b.totalAmount).toLocaleString("en-IN")}`,
-      at: b.createdAt,
+      at: range ? b.billDate : b.createdAt,
     })),
     ...payments.map((p) => ({
       id: `pay-${p.id}`,
       kind: "payment" as const,
       message: `₹${toNumber(p.amount).toLocaleString("en-IN")} received from ${p.bill.customer.name}`,
       detail: `Bill ${p.bill.billNumber}`,
-      at: p.createdAt,
+      at: range ? p.date : p.createdAt,
     })),
   ];
 
@@ -805,7 +889,7 @@ export async function getPaymentCollectionStatus(businessId: string, range?: Das
 function billTotalsByCustomerInRange(businessId: string, range: DashboardRange) {
   return db.bill.groupBy({
     by: ["customerId"],
-    where: { businessId, billDate: { gte: range.from, lte: range.to } },
+    where: { businessId, ...LIVE_BILL, billDate: { gte: range.from, lte: range.to } },
     _sum: { totalAmount: true, paidAmount: true },
   });
 }
@@ -815,8 +899,8 @@ const DAY_MS = 86400000;
 
 /** "Overdue Payment Alert": unpaid/partially-paid bills, oldest (and
  * therefore most overdue) first. "Overdue by N days" is measured from the
- * bill date since there's no separate due-date field — a grace period
- * avoids flagging a bill that was only just issued. */
+ * due date when the bill has one, otherwise from the bill date plus a grace
+ * period, which avoids flagging a bill that was only just issued. */
 export async function getOverduePayments(businessId: string, limit = 5) {
   const now = Date.now();
   // daysOverdue = floor((now - billDate) / 1 day) - grace > 0, i.e. the bill is
@@ -824,27 +908,42 @@ export async function getOverduePayments(businessId: string, limit = 5) {
   // (oldest first) returns exactly the rows the old load-everything-then-
   // filter approach did, without reading the rest.
   const oldestAllowed = new Date(now - (OVERDUE_GRACE_DAYS + 1) * DAY_MS);
-  const bills = await db.bill.findMany({
-    where: { businessId, status: { in: ["UNPAID", "PARTIAL"] }, billDate: { lte: oldestAllowed } },
-    orderBy: [{ billDate: "asc" }, { id: "asc" }],
-    take: limit,
-    select: {
-      id: true,
-      billNumber: true,
-      billDate: true,
-      totalAmount: true,
-      paidAmount: true,
-      customer: { select: { id: true, name: true } },
-    },
-  });
+  const unpaid = { businessId, ...LIVE_BILL, status: { in: ["UNPAID", "PARTIAL"] } };
+  const select = {
+    id: true,
+    billNumber: true,
+    billDate: true,
+    dueDate: true,
+    totalAmount: true,
+    paidAmount: true,
+    customer: { select: { id: true, name: true } },
+  } as const;
+  const [undated, dated] = await Promise.all([
+    db.bill.findMany({
+      where: { ...unpaid, dueDate: null, billDate: { lte: oldestAllowed } },
+      orderBy: [{ billDate: "asc" }, { id: "asc" }],
+      take: limit,
+      select,
+    }),
+    db.bill.findMany({
+      where: { ...unpaid, dueDate: { lte: new Date(now - DAY_MS) } },
+      orderBy: [{ dueDate: "asc" }, { id: "asc" }],
+      take: limit,
+      select,
+    }),
+  ]);
+  const daysOverdue = (b: { billDate: Date; dueDate: Date | null }) =>
+    b.dueDate ? Math.floor((now - b.dueDate.getTime()) / DAY_MS) : Math.floor((now - b.billDate.getTime()) / DAY_MS) - OVERDUE_GRACE_DAYS;
 
+  // Both lists are already oldest first, and the sort keeps equals in order.
+  const bills = [...undated, ...dated].sort((a, b) => daysOverdue(b) - daysOverdue(a)).slice(0, limit);
   return bills.map((b) => ({
     billId: b.id,
     billNumber: b.billNumber,
     customerId: b.customer.id,
     customerName: b.customer.name,
     pending: round2(dec(b.totalAmount).minus(dec(b.paidAmount))).toNumber(),
-    daysOverdue: Math.floor((now - b.billDate.getTime()) / DAY_MS) - OVERDUE_GRACE_DAYS,
+    daysOverdue: daysOverdue(b),
   }));
 }
 
@@ -905,13 +1004,15 @@ export async function getProfitOverview(businessId: string, range?: DashboardRan
     await Promise.all([
       getWorkTotals(businessId, start, end),
       db.billItem.aggregate({
-        where: { workSessionId: null, bill: { businessId, isDirect: false, billDate: inRange } },
+        where: { workSessionId: null, bill: { businessId, ...LIVE_BILL, isDirect: false, billDate: inRange } },
         _sum: { amount: true },
       }),
-      db.bill.aggregate({ where: { businessId, isDirect: true, billDate: inRange }, _sum: { subtotal: true } }),
-      db.bill.aggregate({
-        where: { businessId, billDate: inRange },
+      db.bill.aggregate({ where: { businessId, ...LIVE_BILL, isDirect: true, billDate: inRange }, _sum: { subtotal: true } }),
+      db.bill.groupBy({
+        by: ["deductTransport", "deductFuel", "deductExtra"],
+        where: { businessId, ...LIVE_BILL, billDate: inRange },
         _sum: {
+          customTotal: true,
           transportCharges: true,
           fuelCharges: true,
           extraCharges: true,
@@ -935,10 +1036,20 @@ export async function getProfitOverview(businessId: string, range?: DashboardRan
   // ---- revenue ----
   const rental = hireTotal(await hiresFor(businessId), start, end);
   const workRevenue = round2(dec(work.revenue).plus(rental));
-  const otherBillLines = round2(sum([unlinkedItems._sum.amount, directBills._sum.subtotal]));
-  const c = billCharges._sum;
+  const otherBillLines = round2(sum([unlinkedItems._sum.amount, directBills._sum.subtotal, ...billCharges.map((c) => c._sum.customTotal)]));
+  // A charge deducted from its bill is not income (nor does it lower the work's value, like customer diesel).
   const charges = round2(
-    sum([c.transportCharges, c.fuelCharges, c.extraCharges, c.bucketCharge, c.breakerCharge]).minus(dec(c.discount)),
+    sum(
+      billCharges.map(({ _sum: c, ...g }) =>
+        sum([
+          g.deductTransport ? 0 : c.transportCharges,
+          g.deductFuel ? 0 : c.fuelCharges,
+          g.deductExtra ? 0 : c.extraCharges,
+          c.bucketCharge,
+          c.breakerCharge,
+        ]).minus(dec(c.discount)),
+      ),
+    ),
   );
   const revenue = round2(sum([workRevenue, otherBillLines, charges]));
 
@@ -1022,7 +1133,7 @@ export async function getProfitOverview(businessId: string, range?: DashboardRan
 
 /** A month's operator salary cost: base + bonus for every operator (the accrued cost of payroll). */
 async function salaryCostForMonth(businessId: string, year: number, month: number) {
-  const breakdown = await getSalaryBreakdownForMonth(businessId, year, month);
+  const breakdown = await getSalaryCostsForMonth(businessId, year, month);
   // dec() accepts the salary service's amounts whether it hands back numbers or Decimals.
   return sum(breakdown.map((op) => dec(op.baseSalary).plus(dec(op.bonus))));
 }
@@ -1030,12 +1141,13 @@ async function salaryCostForMonth(businessId: string, year: number, month: numbe
 /**
  * Salary cost of a date range: each calendar month it touches contributes its monthly cost in
  * proportion to the days of that month inside the range (a whole month counts in full, 1-15 Nov
- * counts 15/30 of November). Days after today are left out — no salary has been earned for them.
+ * counts 15/30 of November). Days after today are left out — no salary has been earned for them —
+ * and so are the days before an operator joined.
  */
 export async function salaryCostForRange(businessId: string, range: DashboardRange, now = new Date()) {
   const end = Math.min(range.to.getTime(), Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 23, 59, 59, 999));
   if (end < range.from.getTime()) return dec(0);
-  const parts: Promise<ReturnType<typeof dec>>[] = [];
+  const parts: Promise<ReturnType<typeof dec>[]>[] = [];
   let y = range.from.getUTCFullYear();
   let m = range.from.getUTCMonth();
   // At most 60 months: the API refuses longer ranges, this is a backstop.
@@ -1044,13 +1156,15 @@ export async function salaryCostForRange(businessId: string, range: DashboardRan
     if (monthStart > end) break;
     const monthEnd = Date.UTC(y, m + 1, 1) - 1;
     const daysInMonth = Math.round((monthEnd + 1 - monthStart) / DAY);
-    const overlap = Math.round((Math.min(end, monthEnd) + 1 - Math.max(range.from.getTime(), monthStart)) / DAY);
-    const year = y;
-    const month = m;
+    const daysFrom = (start: number) => Math.max(0, Math.round((Math.min(end, monthEnd) + 1 - Math.max(start, monthStart)) / DAY));
+    const overlap = daysFrom(range.from.getTime());
     if (overlap > 0) {
       parts.push(
-        salaryCostForMonth(businessId, year, month).then((cost) =>
-          overlap >= daysInMonth ? cost : cost.times(overlap).div(daysInMonth),
+        getSalaryCostsForMonth(businessId, y, m).then((operators) =>
+          operators.map((op) => {
+            const paidDays = daysFrom(Math.max(range.from.getTime(), Date.parse(op.startsFrom.toISOString().slice(0, 10))));
+            return dec(op.baseSalary).times(paidDays).plus(dec(op.bonus).times(overlap)).div(daysInMonth);
+          }),
         ),
       );
     }
@@ -1060,5 +1174,5 @@ export async function salaryCostForRange(businessId: string, range: DashboardRan
       y += 1;
     }
   }
-  return sum(await Promise.all(parts));
+  return sum((await Promise.all(parts)).flat());
 }

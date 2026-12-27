@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { apiFetch, ApiError } from "@/lib/api-client";
+import { isOffline, parseSnapshot, readSnapshot } from "@/lib/operator-outbox";
 import { ExcavatorLogo } from "@/components/excavator-logo";
 
 export default function Home() {
@@ -15,7 +16,8 @@ export default function Home() {
     apiFetch("/api/layout")
       .then(() => router.replace("/dashboard"))
       .catch((err) => {
-        router.replace("/login");
+        // Only a signed-in operator has a saved screen: they can go on working without a network.
+        router.replace(isOffline(err) && parseSnapshot(readSnapshot()) ? "/operator" : "/login");
         if (!(err instanceof ApiError && err.status === 401)) {
           console.error("Session check failed:", err);
         }

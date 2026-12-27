@@ -39,6 +39,7 @@ export async function listBusinessesForSupport() {
         createdAt: business.createdAt,
         frozen: business.frozen,
         purgeAfter: business.purgeAfter,
+        plan: business.plan,
         maxOperators: business.maxOperators,
         maxBillsPerDay: business.maxBillsPerDay,
         userCount,
@@ -219,6 +220,31 @@ export async function setBusinessLimits(
   return { business: updated } as const;
 }
 
+/** Switches a business between the free and premium plan. The ONLY way to change it: no owner-facing
+ * route accepts a plan. Bills already issued keep the look they were issued with. */
+export async function setBusinessPlan(businessCode: string, plan: "free" | "premium", opts?: SupportOpts) {
+  const business = await db.business.findUnique({ where: { code: normalizeBusinessCode(businessCode) } });
+  if (!business) return fail("NOT_FOUND", "No business found with that code");
+  const updated = await db.$transaction(async (tx) => {
+    await lockActiveBusiness(tx, business.id);
+    const current = await tx.business.findUniqueOrThrow({ where: { id: business.id }, select: { plan: true } });
+    const row = await tx.business.update({ where: { id: business.id }, data: { plan } });
+    await recordAudit(tx, {
+      businessId: business.id,
+      actor: SUPPORT_ACTOR,
+      action: "support.setPlan",
+      entityType: "Business",
+      entityId: business.id,
+      before: { plan: current.plan },
+      after: { plan: row.plan },
+      reason: opts?.reason,
+      details: supportDetails(opts),
+    });
+    return row;
+  });
+  return { business: { code: updated.code, plan: updated.plan } } as const;
+}
+
 /**
  * Wipes revenue/business-side data for one business — bills, payments,
  * work sessions, service history, expenses, machines, customers, sites,
@@ -265,6 +291,8 @@ export async function clearBusinessData(businessCode: string, opts?: SupportOpts
       const workRequests = await tx.operatorWorkRequest.deleteMany({ where: { businessId } });
       const assignments = await tx.operatorAssignment.deleteMany({ where: { businessId } });
       const excavators = await tx.excavator.deleteMany({ where: { businessId } });
+      // Removed after its bills, before its customer (a Restrict key).
+      await tx.quotation.deleteMany({ where: { businessId } });
       const customers = await tx.customer.deleteMany({ where: { businessId } });
       const sites = await tx.site.deleteMany({ where: { businessId } });
       const bankAccounts = await tx.bankAccount.deleteMany({ where: { businessId } });

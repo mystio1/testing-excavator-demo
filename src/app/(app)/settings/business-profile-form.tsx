@@ -4,7 +4,9 @@ import { useState } from "react";
 import { useSWRConfig } from "swr";
 import { apiFetch } from "@/lib/api-client";
 import { useApiForm } from "@/lib/use-api-form";
+import { StateField } from "@/components/billing-fields";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,6 +20,9 @@ export function BusinessProfileForm({
     phone: string;
     address: string | null;
     gstNumber: string | null;
+    state: string | null;
+    upiId: string | null;
+    billTerms: string | null;
     defaultServiceIntervalHrs: number;
     maintenanceAlertThresholdHrs: number;
   };
@@ -40,6 +45,9 @@ export function BusinessProfileForm({
       phone: fd.get("phone"),
       address: fd.get("address"),
       gstNumber: fd.get("gstNumber"),
+      state: fd.get("state"),
+      upiId: fd.get("upiId"),
+      billTerms: fd.get("billTerms"),
       defaultServiceIntervalHrs: Number(fd.get("defaultServiceIntervalHrs")),
       maintenanceAlertThresholdHrs: Number(fd.get("maintenanceAlertThresholdHrs")),
     });
@@ -83,6 +91,19 @@ export function BusinessProfileForm({
               Address
             </Label>
             <Input key={business.address} id="address" name="address" defaultValue={business.address ?? ""} className="h-12 text-base" />
+          </div>
+          <StateField key={business.state} defaultValue={business.state} hint="On GST bills, a customer in another state gets IGST." />
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="upiId" className="text-base">
+              UPI ID (printed on bills)
+            </Label>
+            <Input key={business.upiId} id="upiId" name="upiId" placeholder="name@bank" maxLength={100} defaultValue={business.upiId ?? ""} className="h-12 text-base" />
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="billTerms" className="text-base">
+              Terms (printed on bills)
+            </Label>
+            <Textarea key={business.billTerms} id="billTerms" name="billTerms" maxLength={1000} rows={3} defaultValue={business.billTerms ?? ""} className="text-base" />
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-2">

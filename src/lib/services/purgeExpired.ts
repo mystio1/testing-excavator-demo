@@ -19,6 +19,7 @@ export async function purgeExpired(onlyBusinessId?: string) {
         await allowAuditPurgeInTransaction(tx);
         // Remove restrictive foreign keys before the final tenant cascade.
         await tx.bill.deleteMany({ where });
+        await tx.quotation.deleteMany({ where });
         await tx.operatorWorkRequest.deleteMany({ where });
         await tx.workSession.deleteMany({ where });
         await tx.serviceRecord.deleteMany({ where });

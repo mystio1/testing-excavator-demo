@@ -97,7 +97,7 @@ export function EditReadingButton({ log, invalidateKey }: { log: EditableLog; in
       endHourMeter: mode === "meter" ? fd.get("endHourMeter") || undefined : undefined,
       startTime: mode === "time" ? fd.get("startTime") || undefined : undefined,
       stopTime: mode === "time" ? fd.get("stopTime") || undefined : undefined,
-      breakMinutes: mode === "time" ? fd.get("breakMinutes") || undefined : undefined,
+      breakMinutes: fd.get("breakMinutes") || undefined,
       operatorName: fd.get("operatorName") || undefined,
       dieselLiters: fd.get("dieselLiters") || undefined,
       notes: fd.get("notes") || undefined,
@@ -110,12 +110,12 @@ export function EditReadingButton({ log, invalidateKey }: { log: EditableLog; in
         ? [
             { label: "Start time", before: log.startTime, after: body.startTime },
             { label: "Stop time", before: log.stopTime, after: body.stopTime },
-            { label: "Break (minutes)", before: log.breakMinutes ?? 0, after: body.breakMinutes ?? 0 },
           ]
         : [
             { label: "Start meter", before: log.startHourMeter, after: body.startHourMeter },
             { label: "End meter", before: log.endHourMeter, after: body.endHourMeter },
           ]),
+      { label: "Break (minutes)", before: log.breakMinutes ?? 0, after: body.breakMinutes ?? 0 },
       { label: "Operator", before: log.operatorName, after: body.operatorName },
       { label: "Tool / attachment", before: log.attachment, after: body.attachment },
       { label: "Diesel (L)", before: log.dieselLiters, after: body.dieselLiters },
@@ -205,11 +205,11 @@ export function EditReadingButton({ log, invalidateKey }: { log: EditableLog; in
             <div className="grid grid-cols-2 gap-4">
               <div className="flex flex-col gap-2">
                 <Label htmlFor="startHourMeter" className="text-base">Start Meter</Label>
-                <Input id="startHourMeter" name="startHourMeter" type="number" step="0.1" min="0" defaultValue={log.startHourMeter ?? ""} className="h-12 text-base" />
+                <Input id="startHourMeter" name="startHourMeter" type="number" step="0.01" min="0" defaultValue={log.startHourMeter ?? ""} className="h-12 text-base" />
               </div>
               <div className="flex flex-col gap-2">
                 <Label htmlFor="endHourMeter" className="text-base">End Meter</Label>
-                <Input id="endHourMeter" name="endHourMeter" type="number" step="0.1" min="0" defaultValue={log.endHourMeter ?? ""} className="h-12 text-base" />
+                <Input id="endHourMeter" name="endHourMeter" type="number" step="0.01" min="0" defaultValue={log.endHourMeter ?? ""} className="h-12 text-base" />
               </div>
             </div>
           ) : (
@@ -224,12 +224,13 @@ export function EditReadingButton({ log, invalidateKey }: { log: EditableLog; in
                   <Input id="stopTime" name="stopTime" type="time" defaultValue={log.stopTime ?? ""} className="h-12 text-base" />
                 </div>
               </div>
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="breakMinutes" className="text-base">Break (Minutes)</Label>
-                <Input id="breakMinutes" name="breakMinutes" type="number" step="1" min="0" defaultValue={log.breakMinutes ?? 0} className="h-12 text-base" />
-              </div>
             </>
           )}
+
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="breakMinutes" className="text-base">Break (Minutes)</Label>
+            <Input id="breakMinutes" name="breakMinutes" type="number" step="1" min="0" defaultValue={log.breakMinutes ?? 0} className="h-12 text-base" />
+          </div>
 
           <WorkTotalHours hours={totalHours} mode={mode} />
 
@@ -281,7 +282,7 @@ export function EditReadingButton({ log, invalidateKey }: { log: EditableLog; in
 function storedHours(log: EditableLog): number | null {
   return workTotalHours(
     log.startHourMeter != null && log.endHourMeter != null
-      ? { mode: "meter", startHourMeter: log.startHourMeter, endHourMeter: log.endHourMeter }
+      ? { mode: "meter", startHourMeter: log.startHourMeter, endHourMeter: log.endHourMeter, breakMinutes: log.breakMinutes }
       : { mode: "time", startTime: log.startTime, stopTime: log.stopTime, breakMinutes: log.breakMinutes },
   );
 }

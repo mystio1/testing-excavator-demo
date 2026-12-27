@@ -4,6 +4,7 @@ import { ApiHttpError, fail } from "@/lib/api-error";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { dec, round2, sum } from "@/lib/money";
 import { LEGACY_LIMIT, pageArgs, toPage, type PageParams } from "@/lib/pagination";
+import { lastReadingFor } from "@/lib/last-reading";
 import { isStale, resourceModified, withTx, type Tx } from "@/lib/tx";
 import { calcHoursFromClock, calcHoursFromMeter } from "@/lib/utils/hours";
 import { findOrCreateSite } from "@/lib/services/sites";
@@ -52,9 +53,19 @@ export async function lockOwnedExcavator(tx: Tx, businessId: string, excavatorId
   return rows.length > 0;
 }
 
-async function lockOwnedSession(tx: Tx, businessId: string, workSessionId: string): Promise<boolean> {
-  const rows = await tx.$queryRaw<{ id: string }[]>`
-    SELECT "id" FROM "WorkSession" WHERE "id" = ${workSessionId} AND "businessId" = ${businessId} FOR UPDATE`;
+/** Every change to a job or its readings goes through here, so this is also where a record the
+ * customer signed is protected: it can't be changed until the signature is removed. */
+export async function lockOwnedSession(
+  tx: Tx,
+  businessId: string,
+  workSessionId: string,
+  opts?: { allowSigned?: boolean },
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ id: string; signedAt: Date | null }[]>`
+    SELECT "id", "signedAt" FROM "WorkSession" WHERE "id" = ${workSessionId} AND "businessId" = ${businessId} FOR UPDATE`;
+  if (rows[0]?.signedAt && !opts?.allowSigned) {
+    throw new ApiHttpError("CONFLICT", "The customer has signed this work, so it is locked. Remove the signature to change it, then ask them to sign again.");
+  }
   return rows.length > 0;
 }
 
@@ -113,8 +124,71 @@ async function syncExcavatorMeter(
   return { from: excavator.currentHourMeter, to: target };
 }
 
+/** Whether the machine has later work than this job, going on from `reading` or above. */
+export async function hasNewerWork(
+  tx: Tx,
+  businessId: string,
+  job: { id?: string; excavatorId: string; startDate: Date },
+  reading: number,
+) {
+  const newer = await tx.workSession.findFirst({
+    where: {
+      businessId,
+      excavatorId: job.excavatorId,
+      startDate: { gte: job.startDate },
+      startHourMeter: { gte: reading },
+      ...(job.id ? { id: { not: job.id } } : {}),
+    },
+    select: { id: true },
+  });
+  return newer !== null;
+}
+
+/** The machine's meter follows a job's reading, unless the job is an old one entered late. */
+async function followJob(
+  tx: Tx,
+  businessId: string,
+  job: { id: string; excavatorId: string; startDate: Date },
+  meter: number | null | undefined,
+) {
+  if (meter == null || (await hasNewerWork(tx, businessId, job, meter))) return null;
+  return syncExcavatorMeter(tx, businessId, job.excavatorId, meter);
+}
+
+/** Where the next job on a machine starts: its meter, or the end of work the operator has
+ * finished that still waits for approval. */
+export async function nextJobReading(client: Tx, businessId: string, excavator: { id: string; currentHourMeter: number }) {
+  const waiting = await client.operatorWorkRequest.aggregate({
+    where: { businessId, excavatorId: excavator.id, status: "PENDING" },
+    _max: { endHourMeter: true },
+  });
+  return Math.max(excavator.currentHourMeter, waiting._max.endHourMeter ?? 0);
+}
+
+export const mustFollow = (reading: number) =>
+  fail("VALIDATION_FAILED", `The start reading must be ${reading}, the last ending reading`);
+
+/** Refuses a day's reading that does not start at the last ending reading, or runs into a later day. */
+async function checkFollows(tx: Tx, job: { id: string; startHourMeter: number }, input: DailyLogInput) {
+  if (input.startHourMeter == null || input.endHourMeter == null) return null;
+  const readings = await tx.dailyWorkLog.findMany({
+    where: { workSessionId: job.id },
+    select: { date: true, status: true, kind: true, startHourMeter: true, endHourMeter: true },
+  });
+  const { reading, exact, next } = lastReadingFor(job, readings, input.date);
+  const start = roundHours(input.startHourMeter);
+  if (exact ? start !== roundHours(reading) : start < roundHours(reading)) {
+    return exact ? mustFollow(reading) : fail("VALIDATION_FAILED", `The start reading can't be below ${reading}, the last ending reading`);
+  }
+  if (next && roundHours(input.endHourMeter) > next.reading) {
+    const [y, m, d] = next.date.split("-");
+    return fail("VALIDATION_FAILED", `The work of ${d}-${m}-${y} already starts at ${next.reading}, so this day can't end above it`);
+  }
+  return null;
+}
+
 /** Hours for a reading: the meter difference when both readings are given,
- * otherwise the clock time minus breaks. Meters are rounded first so the hours
+ * otherwise the clock time, minus breaks either way. Meters are rounded first so the hours
  * always agree with what is stored. */
 function computeHours(input: {
   startHourMeter?: number;
@@ -123,9 +197,13 @@ function computeHours(input: {
   stopTime?: string;
   breakMinutes?: number;
 }) {
-  return input.startHourMeter != null && input.endHourMeter != null
-    ? calcHoursFromMeter(roundHours(input.startHourMeter), roundHours(input.endHourMeter))
-    : calcHoursFromClock(input.startTime!, input.stopTime!, input.breakMinutes ?? 0);
+  if (input.startHourMeter != null && input.endHourMeter != null) {
+    const run = calcHoursFromMeter(roundHours(input.startHourMeter), roundHours(input.endHourMeter));
+    const hours = roundHours(dec(run).minus(dec(input.breakMinutes ?? 0).div(60)).toNumber());
+    if (run >= 0 && hours < 0) throw new ApiHttpError("VALIDATION_FAILED", "The break is longer than the hours on the meter");
+    return hours;
+  }
+  return calcHoursFromClock(input.startTime!, input.stopTime!, input.breakMinutes ?? 0);
 }
 
 const INVALID_HOURS = "Working hours must be greater than 0 — check the times or readings";
@@ -209,8 +287,10 @@ export async function startWork(businessId: string, actor: AuditActor, input: St
       return fail("CONFLICT", "The operator has an in-progress job on this machine — review it first.");
     }
 
-    const site = await findOrCreateSite(businessId, input.siteName, tx);
     const startHourMeter = roundHours(input.startHourMeter);
+    if (!input.meterCorrected && startHourMeter !== roundHours(excavator.currentHourMeter)) return mustFollow(excavator.currentHourMeter);
+
+    const site = await findOrCreateSite(businessId, input.siteName, tx);
 
     const session = await tx.workSession.create({
       data: {
@@ -226,9 +306,11 @@ export async function startWork(businessId: string, actor: AuditActor, input: St
       },
     });
 
+    // An old job entered late does not turn the meter back.
+    const meter = (await hasNewerWork(tx, businessId, session, startHourMeter)) ? excavator.currentHourMeter : startHourMeter;
     await tx.excavator.update({
       where: { id: input.excavatorId, businessId },
-      data: { status: "WORKING", currentHourMeter: startHourMeter, version: { increment: 1 } },
+      data: { status: "WORKING", currentHourMeter: meter, version: { increment: 1 } },
     });
 
     await recordAudit(tx, {
@@ -240,7 +322,8 @@ export async function startWork(businessId: string, actor: AuditActor, input: St
       after: session,
       details: {
         excavatorId: excavator.id,
-        excavatorMeter: { from: excavator.currentHourMeter, to: startHourMeter },
+        excavatorMeter: { from: excavator.currentHourMeter, to: meter },
+        meterCorrected: input.meterCorrected ?? false,
       },
     });
 
@@ -269,6 +352,14 @@ export async function stopWork(businessId: string, actor: AuditActor, input: Sto
     const endHourMeter = roundHours(input.endHourMeter);
     if (endHourMeter <= session.startHourMeter) {
       return fail("VALIDATION_FAILED", "End hour meter must be greater than the starting hour meter");
+    }
+
+    const lastEnd = (await tx.dailyWorkLog.aggregate({
+      where: { workSessionId: session.id, status: "APPROVED", kind: "WORK" },
+      _max: { endHourMeter: true },
+    }))._max.endHourMeter;
+    if (lastEnd != null && endHourMeter < lastEnd) {
+      return fail("VALIDATION_FAILED", `The final reading can't be below ${lastEnd}, the last ending reading`);
     }
 
     const approved = await approvedHours(tx, session.id);
@@ -301,9 +392,10 @@ export async function stopWork(businessId: string, actor: AuditActor, input: Sto
       where: { id: session.excavatorId, businessId },
       select: { currentHourMeter: true },
     });
+    const late = await hasNewerWork(tx, businessId, session, endHourMeter);
     await tx.excavator.update({
       where: { id: session.excavatorId, businessId },
-      data: { status: "IDLE", currentHourMeter: endHourMeter, version: { increment: 1 } },
+      data: { status: "IDLE", ...(!late && { currentHourMeter: endHourMeter }), version: { increment: 1 } },
     });
 
     await recordAudit(tx, {
@@ -316,7 +408,7 @@ export async function stopWork(businessId: string, actor: AuditActor, input: Sto
       after: updated,
       details: {
         excavatorId: session.excavatorId,
-        excavatorMeter: { from: excavator?.currentHourMeter ?? null, to: endHourMeter },
+        excavatorMeter: { from: excavator?.currentHourMeter ?? null, to: late ? excavator?.currentHourMeter : endHourMeter },
       },
     });
 
@@ -351,6 +443,8 @@ export async function addDailyLog(businessId: string, actor: AuditActor, input: 
 
     const hoursWorked = computeHours(input);
     if (!(hoursWorked > 0)) return fail("VALIDATION_FAILED", INVALID_HOURS);
+    const gap = input.meterCorrected ? null : await checkFollows(tx, session, input);
+    if (gap) return gap;
 
     const log = await tx.dailyWorkLog.create({
       data: {
@@ -383,12 +477,7 @@ export async function addDailyLog(businessId: string, actor: AuditActor, input: 
     });
 
     const latest = await latestApprovedLog(tx, session.id);
-    const excavatorMeter = await syncExcavatorMeter(
-      tx,
-      businessId,
-      session.excavatorId,
-      latest ? meterOf(latest) : null,
-    );
+    const excavatorMeter = await followJob(tx, businessId, session, latest ? meterOf(latest) : null);
 
     await recordAudit(tx, {
       businessId,
@@ -403,6 +492,7 @@ export async function addDailyLog(businessId: string, actor: AuditActor, input: 
         sessionTotalHours: { from: session.totalHours, to: updatedSession.totalHours },
         sessionDieselLiters: { from: session.dieselLiters, to: updatedSession.dieselLiters },
         excavatorMeter,
+        meterCorrected: input.meterCorrected ?? false,
       },
     });
 
@@ -415,9 +505,9 @@ export async function addDailyLog(businessId: string, actor: AuditActor, input: 
  * approves it (see approveDailyLog): maintenance/billing must never see an
  * unapproved reading. The signature is stable: callers pass only the
  * operator's id, the audit actor is derived here. */
-export async function submitDailyLog(operatorId: string, input: DailyLogInput) {
+export async function submitDailyLog(operatorId: string, input: DailyLogInput, opts?: { tx?: Tx }) {
   const actor: AuditActor = { type: "OPERATOR", id: operatorId, name: `operator:${operatorId}` };
-  return withTx(undefined, async (tx) => {
+  return withTx(opts?.tx, async (tx) => {
     // The operator's own business is the tenant for every query below.
     const operator = await tx.operator.findUnique({ where: { id: operatorId }, select: { businessId: true } });
     if (!operator) return fail("NOT_FOUND", "No active job found for your assigned machine");
@@ -451,6 +541,8 @@ export async function submitDailyLog(operatorId: string, input: DailyLogInput) {
 
     const hoursWorked = computeHours(input);
     if (!(hoursWorked > 0)) return fail("VALIDATION_FAILED", INVALID_HOURS);
+    const gap = await checkFollows(tx, session, input);
+    if (gap) return gap;
 
     const log = await tx.dailyWorkLog.create({
       data: {
@@ -475,6 +567,9 @@ export async function submitDailyLog(operatorId: string, input: DailyLogInput) {
   });
 }
 
+/** For an entry made while the operator was on a machine they have since been moved off. */
+export const MOVED_MACHINE_MESSAGE = "You are not on this machine any more. Tell your admin about this work.";
+
 /** Operator "Diesel only" entry: diesel was taken but there is no work to
  * report. It becomes a PENDING DIESEL_ONLY reading (0 hours, start = end = the
  * machine's previous ending reading) on the machine's ACTIVE job, or else on
@@ -494,10 +589,10 @@ export async function submitDieselOnly(operatorId: string, input: DieselOnlyInpu
     const { businessId } = operator;
 
     const assigned = await tx.excavator.findFirst({
-      where: { businessId, currentOperatorId: operatorId },
+      where: { businessId, currentOperatorId: operatorId, id: input.excavatorId },
       select: { id: true },
     });
-    if (!assigned) return fail("FORBIDDEN", "You are not assigned to a machine.");
+    if (!assigned) return fail("FORBIDDEN", input.excavatorId ? MOVED_MACHINE_MESSAGE : "You are not assigned to a machine.");
     // Serializes with job start/stop on this machine so "the active job" can't change underneath us.
     await lockOwnedExcavator(tx, businessId, assigned.id);
     const excavator = await tx.excavator.findFirst({
@@ -664,7 +759,7 @@ export async function approveDailyLog(businessId: string, actor: AuditActor, log
       excavatorMeter = null;
     } else if (session.status === "ACTIVE") {
       const latest = await latestApprovedLog(tx, session.id);
-      excavatorMeter = await syncExcavatorMeter(tx, businessId, session.excavatorId, latest ? meterOf(latest) : null);
+      excavatorMeter = await followJob(tx, businessId, session, latest ? meterOf(latest) : null);
     } else {
       excavatorMeter = await syncExcavatorMeter(tx, businessId, session.excavatorId, meterOf(log), "raise");
     }
@@ -786,7 +881,7 @@ export async function updateDailyLog(
       }
       if (!dieselOnly && session.status === "ACTIVE") {
         const latest = await latestApprovedLog(tx, session.id);
-        excavatorMeter = await syncExcavatorMeter(tx, businessId, session.excavatorId, latest ? meterOf(latest) : null);
+        excavatorMeter = await followJob(tx, businessId, session, latest ? meterOf(latest) : null);
       }
     }
 
@@ -855,12 +950,7 @@ export async function deleteDailyLog(businessId: string, actor: AuditActor, logI
     let excavatorMeter: { from: number; to: number } | null = null;
     if (!dieselOnly && session.status === "ACTIVE") {
       const latest = await latestApprovedLog(tx, session.id);
-      excavatorMeter = await syncExcavatorMeter(
-        tx,
-        businessId,
-        session.excavatorId,
-        latest ? meterOf(latest) : session.startHourMeter,
-      );
+      excavatorMeter = await followJob(tx, businessId, session, (latest && meterOf(latest)) ?? session.startHourMeter);
       // Only when some remaining log actually reports one — unlike hour meter
       // there's no "original" attachment to fall back to, so an empty result
       // here leaves whatever's already on the session alone rather than
@@ -1012,12 +1102,23 @@ export async function deleteWorkSession(businessId: string, actor: AuditActor, i
       return fail("WORK_SESSION_ALREADY_BILLED", "This work is already on a bill — edit or delete that bill first");
     }
 
+    // Removing the machine's latest job also takes back the meter that job had moved.
+    const machine = await tx.excavator.findUniqueOrThrow({ where: { id: session.excavatorId }, select: { currentHourMeter: true } });
+    const latest = await latestApprovedLog(tx, id);
+    const final = session.endHourMeter ?? (latest && meterOf(latest)) ?? session.startHourMeter;
+    const undoMeter = machine.currentHourMeter === final && !(await hasNewerWork(tx, businessId, session, final));
+
     await tx.dailyWorkLog.deleteMany({ where: { workSessionId: id } });
     await tx.workSession.delete({ where: { id, businessId } });
-    if (session.status === "ACTIVE") {
+    const excavatorMeter = undoMeter && final !== session.startHourMeter ? { from: final, to: session.startHourMeter } : null;
+    if (session.status === "ACTIVE" || excavatorMeter) {
       await tx.excavator.update({
         where: { id: session.excavatorId, businessId },
-        data: { status: "IDLE", version: { increment: 1 } },
+        data: {
+          ...(session.status === "ACTIVE" && { status: "IDLE" as const }),
+          ...(excavatorMeter && { currentHourMeter: excavatorMeter.to }),
+          version: { increment: 1 },
+        },
       });
     }
 
@@ -1029,7 +1130,7 @@ export async function deleteWorkSession(businessId: string, actor: AuditActor, i
       entityId: id,
       // The readings go with the job (cascade), so the snapshot carries them.
       before: session,
-      details: { excavatorId: session.excavatorId, deletedReadings: session.dailyLogs.length },
+      details: { excavatorId: session.excavatorId, deletedReadings: session.dailyLogs.length, excavatorMeter },
     });
 
     return { ok: true } as const;
@@ -1070,17 +1171,10 @@ export async function getOperatorPortalState(operatorId: string, businessId: str
     include: { customer: { select: { id: true, name: true } }, site: true, dailyLogs: { orderBy: { date: "desc" } } },
   });
 
-  // The start meter for the next daily reading should be the END meter from the
-  // most recent non-REJECTED log (PENDING logs are included — the operator
-  // entered them; if approved the admin may have edited endHourMeter, which is
-  // what we store). Falls back to excavator.currentHourMeter when no logs exist.
-  let latestEndMeter: number = excavator.currentHourMeter;
-  if (activeSession) {
-    const candidate = activeSession.dailyLogs.find(
-      (l) => l.status !== "REJECTED" && l.endHourMeter != null,
-    );
-    if (candidate?.endHourMeter != null) latestEndMeter = candidate.endHourMeter;
-  }
+  // Where the operator's next entry starts: the last reading of the running job, else of the machine.
+  const latestEndMeter = activeSession
+    ? lastReadingFor(activeSession, activeSession.dailyLogs, "9999-12-31").reading
+    : await nextJobReading(db, businessId, excavator);
 
   return { excavator, activeSession, latestEndMeter };
 }
@@ -1133,6 +1227,7 @@ export async function listWorkHistory(
       // Not `operator: true` — that would put the operator's PIN hash on the wire.
       operator: { select: { id: true, name: true, mobile: true } },
       dailyLogs: { orderBy: { date: "desc" } },
+      billItems: { select: { bill: { select: { id: true, billNumber: true, lifecycle: true } } } },
     },
   });
 

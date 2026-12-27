@@ -1,5 +1,6 @@
 import { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
+import { LIVE_BILL } from "@/lib/services/billLifecycle";
 import { dec, round2, sum, type Decimal, type MoneyInput } from "@/lib/money";
 
 /**
@@ -39,7 +40,7 @@ export function sumBills(bills: { totalAmount: MoneyInput; paidAmount: MoneyInpu
 export async function billTotalsByCustomer(businessId: string, customerIds?: string[]) {
   return db.bill.groupBy({
     by: ["customerId"],
-    where: { businessId, ...(customerIds ? { customerId: { in: customerIds } } : {}) },
+    where: { businessId, ...LIVE_BILL, ...(customerIds ? { customerId: { in: customerIds } } : {}) },
     _sum: { totalAmount: true, paidAmount: true },
   });
 }
@@ -47,7 +48,7 @@ export async function billTotalsByCustomer(businessId: string, customerIds?: str
 /** One customer's totals across ALL their bills (and so across all their sites; never summed per site). */
 export async function getCustomerBillTotals(businessId: string, customerId: string): Promise<BillTotals> {
   const agg = await db.bill.aggregate({
-    where: { businessId, customerId },
+    where: { businessId, customerId, ...LIVE_BILL },
     _sum: { totalAmount: true, paidAmount: true },
   });
   return toBillTotals(agg._sum.totalAmount, agg._sum.paidAmount);

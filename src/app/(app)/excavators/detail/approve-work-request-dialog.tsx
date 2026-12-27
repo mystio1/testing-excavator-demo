@@ -194,7 +194,7 @@ export function ApproveWorkRequestDialog({
                 id={`approve-startHourMeter-${requestId}`}
                 name="startHourMeter"
                 type="number"
-                step="0.1"
+                step="0.01"
                 min="0"
                 defaultValue={startHourMeter}
                 required
@@ -210,7 +210,7 @@ export function ApproveWorkRequestDialog({
                 id={`approve-endHourMeter-${requestId}`}
                 name="endHourMeter"
                 type="number"
-                step="0.1"
+                step="0.01"
                 min="0"
                 defaultValue={endHourMeter}
                 required

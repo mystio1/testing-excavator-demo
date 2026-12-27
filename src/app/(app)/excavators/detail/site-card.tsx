@@ -8,7 +8,8 @@ import { useApiForm } from "@/lib/use-api-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { NativeSelect } from "@/components/native-select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -32,7 +33,7 @@ export function SiteCard({
   // "Add new site" swaps the dropdown for a name box; the PATCH finds or
   // creates the site by name either way.
   const [addingNew, setAddingNew] = useState(false);
-  const currentSite = siteOptions.find((s) => s.name === currentSiteName);
+  const [site, setSite] = useState<string | null>(null);
   const groups = SITE_GROUPS.map((g) => ({
     ...g,
     sites: siteOptions.filter((s) => g.statuses.includes(s.status ?? "ACTIVE")),
@@ -45,7 +46,7 @@ export function SiteCard({
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
-    const siteName = String((addingNew ? fd.get("newSiteName") : fd.get("siteName")) ?? "").trim();
+    const siteName = (addingNew ? String(fd.get("newSiteName") ?? "") : (site ?? "")).trim();
     if (await run(siteName)) setOpen(false);
   }
 
@@ -54,7 +55,10 @@ export function SiteCard({
       open={open}
       onOpenChange={(next) => {
         // No saved sites yet → go straight to typing a new one.
-        if (next) setAddingNew(siteOptions.length === 0);
+        if (next) {
+          setAddingNew(siteOptions.length === 0);
+          setSite(siteOptions.find((s) => s.name === currentSiteName)?.name ?? null);
+        }
         setOpen(next);
       }}
     >
@@ -87,31 +91,24 @@ export function SiteCard({
             </Label>
             {!addingNew ? (
               <>
-                <NativeSelect
-                  key={currentSiteName}
-                  id="siteName"
-                  name="siteName"
-                  defaultValue={currentSite?.name ?? ""}
-                  required
-                  className="h-12 text-base"
-                  onChange={(e) => {
-                    if (e.target.value === ADD_NEW) setAddingNew(true);
-                  }}
-                >
-                  <option value="" disabled>
-                    Select a site
-                  </option>
-                  {groups.map((g) => (
-                    <optgroup key={g.label} label={g.label}>
-                      {g.sites.map((s) => (
-                        <option key={s.id} value={s.name}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                  <option value={ADD_NEW}>+ Add new site</option>
-                </NativeSelect>
+                <Select value={site} onValueChange={setSite}>
+                  <SelectTrigger id="siteName" className="h-12! w-full bg-card px-3 text-base">
+                    <SelectValue placeholder="Select a site" />
+                  </SelectTrigger>
+                  <SelectContent alignItemWithTrigger={false} align="start" className="max-h-[min(22rem,var(--available-height))]">
+                    {groups.map((g) => (
+                      <SelectGroup key={g.label}>
+                        <SelectLabel className="px-2 py-1.5 text-xs font-semibold">{g.label}</SelectLabel>
+                        {g.sites.map((s) => (
+                          <SelectItem key={s.id} value={s.name} className={cn("mb-0.5 min-h-11 py-2 pl-2 text-base", g.item)}>
+                            <span aria-hidden className={cn("size-2 shrink-0 self-center rounded-full", g.dot)} />
+                            <span className={cn("whitespace-normal break-words", g.name)}>{s.name}</span>
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    ))}
+                  </SelectContent>
+                </Select>
                 <button
                   type="button"
                   onClick={() => setAddingNew(true)}
@@ -146,7 +143,7 @@ export function SiteCard({
           {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
 
           <DialogFooter className="-mx-0 -mb-0 rounded-none border-0 bg-transparent p-0 sm:justify-stretch">
-            <Button type="submit" size="lg" className="h-12 w-full text-base" disabled={pending}>
+            <Button type="submit" size="lg" className="h-12 w-full text-base" disabled={pending || (!addingNew && !site)}>
               {pending ? "Saving..." : "Save Site"}
             </Button>
           </DialogFooter>
@@ -156,11 +153,10 @@ export function SiteCard({
   );
 }
 
-const ADD_NEW = "__add_new_site__";
-
-/** Dropdown sections, in order: sites still running first, then finished ones. */
-const SITE_GROUPS: { label: string; statuses: string[] }[] = [
-  { label: "Ongoing sites", statuses: ["ACTIVE"] },
-  { label: "On hold", statuses: ["ON_HOLD"] },
-  { label: "Completed sites", statuses: ["COMPLETED"] },
+/** List sections, in order: ongoing sites lightly highlighted, finished ones struck through
+ * (they can still be picked). */
+const SITE_GROUPS: { label: string; statuses: string[]; item?: string; dot: string; name?: string }[] = [
+  { label: "Ongoing sites", statuses: ["ACTIVE"], item: "bg-working/10 font-medium", dot: "bg-working" },
+  { label: "On hold", statuses: ["ON_HOLD"], dot: "bg-primary" },
+  { label: "Completed sites", statuses: ["COMPLETED"], dot: "bg-muted-foreground/60", name: "text-muted-foreground line-through" },
 ];

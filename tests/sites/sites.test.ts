@@ -169,8 +169,8 @@ describe("site list: filters, aggregation and pagination", () => {
     expect(by["Alpha Towers"]).toMatchObject({ customerName: "Zenith Infra", location: "Hinjewadi", totalHours: 15, revenue: 15000, pending: 15000, lastWorkDate: "2026-02-10", bucketRate: 1000, breakerRate: null });
     expect(by["Charlie Yard"]).toMatchObject({ type: "SELF_SITE", customerName: "Self Site", totalHours: 4, revenue: 3600 });
     expect(by["Echo Park"]).toMatchObject({ totalHours: 0, revenue: 0, lastWorkDate: null });
-    // alphabetical, seed site included
-    expect(r.sites.map((s) => s.name)).toEqual([...r.sites.map((s) => s.name)].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())));
+    // running sites first and completed last, alphabetical within each; seed site included
+    expect(r.sites.map((s) => s.name)).toEqual(["Alpha Towers", "Charlie Yard", "Echo Park", "Test Site", "Delta Bridge", "Bravo Mall"]);
     expect(r.summary.totalHours).toBe(27);
     expect(r.summary.revenue).toBe(15000 + 8000 + 3600);
   });

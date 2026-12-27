@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
 import { FileText, Receipt } from "lucide-react";
@@ -13,11 +13,18 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/native-select";
 import { formatCurrency } from "@/lib/utils/currency";
 import { cn } from "@/lib/utils";
-import { fromPaise, gstTaxPaise, lineAmountPaise, toPaise } from "@/components/bill/money-preview";
+import { taxRows, type TaxOption } from "@/lib/tax";
+import { defaultTaxId, previewTax, taxIdForServer } from "@/components/bill/tax-preview";
+import { MeterFields, OtherToolsFields, billedTools, meterProblem, meterValue, type OtherToolRow } from "@/components/bill/other-tools";
+import { otherToolsProblem } from "@/lib/direct-tools";
+import { BillTaxFields } from "@/components/bill/tax-select";
+import { fromPaise, lineAmountPaise, toPaise } from "@/components/bill/money-preview";
 import { useIdempotencyKey } from "@/components/bill/use-idempotency-key";
-import { TAX_RATES } from "@/components/bill/editor/bill-math";
-import { CheckboxField, ChoiceChip, Field } from "@/components/bill/editor/form-parts";
+import { CheckboxField, DEDUCT_DEFAULTS, DeductCheckbox, Field } from "@/components/bill/editor/form-parts";
+import { DieselDeduction } from "@/components/bill/editor/diesel-fields";
+import { DueAndRounding, roundPaise } from "@/components/bill/bill-extras";
 import { SubmitBar } from "@/components/bill/editor/submit-bar";
+import { QrChoice, qrDefault, type PaymentQrOptions } from "@/components/bill/qr-choice";
 import { BillPreviewDialog } from "@/components/bill/bill-preview-dialog";
 import { sitesForCustomer, type SiteOption } from "@/components/bill/site-defaults";
 
@@ -40,19 +47,24 @@ export function GenerateDirectBillForm({
   excavators,
   sites = [],
   bankAccounts,
+  paymentQr,
   businessGstNumber,
   nextNonGstNumber,
+  taxes,
+  interState,
 }: {
   customerId: string;
   excavators: Excavator[];
   /** The customer's sites; the first (ongoing) one's saved rates pre-fill Bucket / Breaker. */
   sites?: SiteOption[];
   bankAccounts: BankAccount[];
+  paymentQr: PaymentQrOptions;
   businessGstNumber: string | null;
   nextNonGstNumber: string;
+  taxes: TaxOption[];
+  interState: boolean | null;
 }) {
   const router = useRouter();
-  const rateLabelId = useId();
   // One key per submission: a retry after a timeout re-sends it, so the server
   // returns the original bill instead of creating a duplicate.
   const idem = useIdempotencyKey();
@@ -86,10 +98,35 @@ export function GenerateDirectBillForm({
   const breakerHours = breakerManual ?? recorded?.breaker ?? 0;
   const setBucketHours = (v: number) => setBucketManual(v);
   const setBreakerHours = (v: number) => setBreakerManual(v);
+  // Other tools (e.g. Chaining) work the same way: the recorded ones appear by themselves.
+  const [otherManual, setOtherManual] = useState<OtherToolRow[] | null>(null);
+  const [otherRates, setOtherRates] = useState<Record<string, string>>({});
+  const otherRows: OtherToolRow[] =
+    otherManual ??
+    (recorded?.otherTools ?? []).map((t, key) => ({
+      key,
+      name: t.name,
+      hours: String(t.hours),
+      rate: otherRates[t.name.toLowerCase()] ?? "",
+    }));
+  const changeOther = (rows: OtherToolRow[]) => {
+    setOtherManual(rows);
+    // Remembered, so another period does not ask for the same rate again.
+    setOtherRates((r) => ({ ...r, ...Object.fromEntries(rows.map((x) => [x.name.trim().toLowerCase(), x.rate])) }));
+  };
+  const otherTools = billedTools(otherRows);
+  const otherPaise = otherTools.reduce((s, t) => s + lineAmountPaise(t.hours, t.rate), 0);
+  const [startMeterManual, setStartMeter] = useState<string | null>(null);
+  const [endMeterManual, setEndMeter] = useState<string | null>(null);
+  const startMeter = startMeterManual ?? String(recorded?.startMeter ?? "");
+  const endMeter = endMeterManual ?? String(recorded?.endMeter ?? "");
   /** A new machine or period starts again from its recorded hours. */
   const followRecorded = () => {
     setBucketManual(null);
     setBreakerManual(null);
+    setOtherManual(null);
+    setStartMeter(null);
+    setEndMeter(null);
   };
   const site = sitesForCustomer(sites, customerId)[0];
   const [bucketRate, setBucketRate] = useState(Number(site?.bucketRate) || 0);
@@ -97,44 +134,67 @@ export function GenerateDirectBillForm({
   const formRef = useRef<HTMLFormElement>(null);
   const [preview, setPreview] = useState<null | Record<string, string>>(null);
   const [transportCharges, setTransportCharges] = useState(0);
-  const [dieselLiters, setDieselLiters] = useState(0);
-  const [dieselPricePerLiter, setDieselPricePerLiter] = useState(0);
+  const [deductTransport, setDeductTransport] = useState(DEDUCT_DEFAULTS.deductTransport);
+  const [dieselLitersText, setDieselLiters] = useState("");
+  const [dieselRateText, setDieselRate] = useState("");
+  const [deductDiesel, setDeductDiesel] = useState(true);
+  const dieselLiters = Number(dieselLitersText) || 0;
+  const dieselPricePerLiter = Number(dieselRateText) || 0;
   const [billType, setBillType] = useState<"GST" | "NON_GST">("NON_GST");
-  const [gstPercentage, setGstPercentage] = useState(18);
+  const [taxId, setTaxId] = useState(() => defaultTaxId(taxes));
   const [manualNonGstNumber, setManualNonGstNumber] = useState(false);
   const [showCustomerPhone, setShowCustomerPhone] = useState(true);
+  const [dueDate, setDueDate] = useState("");
+  const [roundToRupee, setRoundToRupee] = useState(false);
+  // Follows Settings for the bill type until the owner ticks or unticks it.
+  const [qrChoice, setQrChoice] = useState<boolean>();
+  const showQr = qrChoice ?? qrDefault(paymentQr, billType);
 
   const defaultBankId =
     bankAccounts.find((b) => (billType === "GST" ? b.isDefaultForGst : b.isDefaultForNonGst))?.id ?? "";
 
   // Preview of what the server will store, in exact integer paise (see money-preview.ts).
-  const totals = useMemo(() => {
+  const totals = (() => {
     const bucketAmount = lineAmountPaise(bucketHours, bucketRate);
     const breakerAmount = lineAmountPaise(breakerHours, breakerRate);
-    const subtotal = bucketAmount + breakerAmount;
-    const taxable = subtotal + toPaise(transportCharges);
-    const tax = billType === "GST" ? gstTaxPaise(taxable, gstPercentage) : 0;
-    const dieselAdvance = lineAmountPaise(dieselLiters, dieselPricePerLiter);
-    const total = taxable + tax - dieselAdvance;
+    const subtotal = bucketAmount + breakerAmount + otherPaise;
+    const taxable = subtotal + (deductTransport ? 0 : toPaise(transportCharges));
+    const { taxPaise: tax, lines: taxLines, problem: taxProblem } = previewTax(billType, [{ taxId, paise: taxable }], taxes, interState);
+    const dieselAdvance = deductDiesel ? lineAmountPaise(dieselLiters, dieselPricePerLiter) : 0;
+    const { total, roundOff } = roundPaise(taxable + tax - dieselAdvance - (deductTransport ? toPaise(transportCharges) : 0), roundToRupee);
     return {
       bucketAmount: fromPaise(bucketAmount),
       breakerAmount: fromPaise(breakerAmount),
       subtotal: fromPaise(subtotal),
       taxable: fromPaise(taxable),
-      tax: fromPaise(tax),
+      taxLines,
+      taxProblem,
       dieselAdvance: fromPaise(dieselAdvance),
+      roundOff: fromPaise(roundOff),
       total: fromPaise(total),
     };
-  }, [bucketHours, bucketRate, breakerHours, breakerRate, transportCharges, billType, gstPercentage, dieselLiters, dieselPricePerLiter]);
+  })();
 
+  const taxLineRows = taxRows({ billType, taxLines: totals.taxLines });
   const today = todayLocal();
   const missingRate = (bucketHours > 0 && bucketRate <= 0) || (breakerHours > 0 && breakerRate <= 0);
   const nothingBillable = totals.taxable <= 0;
+  const blocker = missingRate
+    ? "Enter a rate for every tool with hours"
+    : (otherToolsProblem(otherTools) ??
+      (nothingBillable ? "Enter hours for a tool, or transport" : (meterProblem(startMeter, endMeter) ?? totals.taxProblem)));
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const fd = new FormData(e.currentTarget);
+    await save(e.currentTarget, false);
+  }
+
+  async function save(form: HTMLFormElement, draft: boolean) {
+    const fd = new FormData(form);
     await run({
+      draft: draft || undefined,
+      dueDate: dueDate || undefined,
+      roundToRupee,
       customerId,
       excavatorId: fd.get("excavatorId"),
       billDate: fd.get("billDate"),
@@ -144,14 +204,20 @@ export function GenerateDirectBillForm({
       bucketRate: bucketRate || 0,
       breakerHours: breakerHours || 0,
       breakerRate: breakerRate || 0,
+      otherTools,
+      startMeter: meterValue(startMeter),
+      endMeter: meterValue(endMeter),
       transportCharges: transportCharges || 0,
+      deductTransport,
       dieselLiters: dieselLiters || 0,
       dieselPricePerLiter: dieselPricePerLiter || 0,
+      deductDiesel,
       billType,
       billNumber: fd.get("billNumber") || undefined,
-      gstPercentage: billType === "GST" ? gstPercentage : undefined,
+      taxId: billType === "GST" ? taxIdForServer(taxId) : undefined,
       buyerGstin: fd.get("buyerGstin") || undefined,
       bankAccountId: fd.get("bankAccountId") || undefined,
+      showQr,
       notes: fd.get("notes") || undefined,
       showCustomerPhone,
     });
@@ -235,12 +301,12 @@ export function GenerateDirectBillForm({
 
       <Card>
         <CardContent className="flex flex-col gap-4">
-          <h2 className="text-base font-semibold">Bucket &amp; Breaker Hours</h2>
+          <h2 className="text-base font-semibold">Tools &amp; Hours</h2>
           <RecordedHoursNote
             periodOk={periodOk}
             loading={recordedLoading}
             recorded={recorded}
-            edited={bucketManual !== null || breakerManual !== null}
+            edited={[bucketManual, breakerManual, otherManual, startMeterManual, endMeterManual].some((v) => v !== null)}
             onUseRecorded={followRecorded}
           />
           <div className="grid grid-cols-2 gap-4">
@@ -303,62 +369,41 @@ export function GenerateDirectBillForm({
               )}
             </Field>
           </div>
+          <OtherToolsFields rows={otherRows} onChange={changeOther} />
+          <MeterFields start={startMeter} end={endMeter} onStartChange={setStartMeter} onEndChange={setEndMeter} />
         </CardContent>
       </Card>
 
       <Card>
         <CardContent className="flex flex-col gap-4">
           <h2 className="text-base font-semibold">Transport &amp; Diesel</h2>
-          <Field label="Transport Charges (if applicable)">
-            {(id) => (
-              <Input
-                id={id}
-                name="transportCharges"
-                type="number"
-                min="0"
-                inputMode="decimal"
-                placeholder="Leave blank if not applicable"
-                value={transportCharges || ""}
-                onChange={(e) => setTransportCharges(Number(e.target.value) || 0)}
-                className="h-11"
-              />
-            )}
-          </Field>
-          <p className="text-sm text-muted-foreground">
-            Diesel supplied by the customer is deducted from the total as an advance.
-          </p>
-          <div className="grid grid-cols-2 gap-4">
-            <Field label="Diesel Litres">
+          <div className="flex flex-col">
+            <Field label="Transport Charges (if applicable)">
               {(id) => (
                 <Input
                   id={id}
-                  name="dieselLiters"
+                  name="transportCharges"
                   type="number"
                   min="0"
-                  step="0.01"
                   inputMode="decimal"
-                  value={dieselLiters || ""}
-                  onChange={(e) => setDieselLiters(Number(e.target.value) || 0)}
+                  placeholder="Leave blank if not applicable"
+                  value={transportCharges || ""}
+                  onChange={(e) => setTransportCharges(Number(e.target.value) || 0)}
                   className="h-11"
                 />
               )}
             </Field>
-            <Field label="Diesel Price / Litre">
-              {(id) => (
-                <Input
-                  id={id}
-                  name="dieselPricePerLiter"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  inputMode="decimal"
-                  value={dieselPricePerLiter || ""}
-                  onChange={(e) => setDieselPricePerLiter(Number(e.target.value) || 0)}
-                  className="h-11"
-                />
-              )}
-            </Field>
+            <DeductCheckbox charge="transport" checked={deductTransport} onChange={setDeductTransport} />
           </div>
+          <DieselDeduction
+            liters={dieselLitersText}
+            rate={dieselRateText}
+            deduct={deductDiesel}
+            advance={totals.dieselAdvance}
+            onLitersChange={setDieselLiters}
+            onRateChange={setDieselRate}
+            onDeductChange={setDeductDiesel}
+          />
         </CardContent>
       </Card>
 
@@ -407,26 +452,17 @@ export function GenerateDirectBillForm({
             </div>
           ) : (
             <div className="@container flex flex-col gap-4 rounded-xl border border-dashed p-3">
-              <Field label="GST Bill Number">
-                {(id) => <Input id={id} name="billNumber" placeholder="e.g. INV-0012" required className="h-11" />}
+              <Field label="GST Bill Number (Optional)">
+                {(id) => <Input id={id} name="billNumber" placeholder="Given automatically" className="h-11" />}
               </Field>
-              <div role="group" aria-labelledby={rateLabelId} className="flex flex-col gap-2">
-                <p id={rateLabelId} className="text-sm font-medium">
-                  GST Rate
-                </p>
-                <div className="flex gap-2">
-                  {TAX_RATES.map((r) => (
-                    <ChoiceChip
-                      key={r}
-                      selected={gstPercentage === r}
-                      onClick={() => setGstPercentage(r)}
-                      className="flex-1 px-1"
-                    >
-                      {r}%
-                    </ChoiceChip>
-                  ))}
-                </div>
-              </div>
+              <BillTaxFields
+                label="Tax"
+                value={taxId}
+                onChange={setTaxId}
+                taxes={taxes}
+                rows={taxLineRows}
+                problem={totals.taxProblem}
+              />
               <div className="grid grid-cols-1 gap-4 @min-[420px]:grid-cols-2">
                 <Field label="Seller GSTIN">
                   {(id) => <Input id={id} value={businessGstNumber ?? "Set in Settings"} disabled className="h-11" />}
@@ -437,6 +473,8 @@ export function GenerateDirectBillForm({
               </div>
             </div>
           )}
+
+          <DueAndRounding dueDate={dueDate} onDueDate={setDueDate} round={roundToRupee} onRound={setRoundToRupee} />
 
           {bankAccounts.length > 0 && (
             <Field label="Bank Account to Print on Bill">
@@ -452,6 +490,8 @@ export function GenerateDirectBillForm({
               )}
             </Field>
           )}
+
+          <QrChoice saved={paymentQr.saved} checked={showQr} onChange={setQrChoice} />
 
           <CheckboxField checked={showCustomerPhone} onChange={setShowCustomerPhone}>
             Show customer&rsquo;s phone number on bill
@@ -477,22 +517,42 @@ export function GenerateDirectBillForm({
                 <dd className="shrink-0 tabular-nums">{formatCurrency(totals.breakerAmount)}</dd>
               </div>
             )}
-            {transportCharges > 0 && (
+            {otherTools.map((t) => (
+              <div key={t.name} className="flex justify-between gap-3 text-muted-foreground">
+                <dt>
+                  {t.name} Hours ({t.hours} hrs)
+                </dt>
+                <dd className="shrink-0 tabular-nums">{formatCurrency(fromPaise(lineAmountPaise(t.hours, t.rate)))}</dd>
+              </div>
+            ))}
+            {transportCharges > 0 && !deductTransport && (
               <div className="flex justify-between gap-3 text-muted-foreground">
                 <dt>Transport</dt>
                 <dd className="shrink-0 tabular-nums">{formatCurrency(transportCharges)}</dd>
               </div>
             )}
-            {billType === "GST" && (
-              <div className="flex justify-between gap-3 text-muted-foreground">
-                <dt>GST ({gstPercentage}%)</dt>
-                <dd className="shrink-0 tabular-nums">{formatCurrency(totals.tax)}</dd>
+            {taxLineRows.map((t) => (
+              <div key={t.label} className="flex justify-between gap-3 text-muted-foreground">
+                <dt>{t.label}</dt>
+                <dd className="shrink-0 tabular-nums">{formatCurrency(t.amount)}</dd>
               </div>
-            )}
+            ))}
             {totals.dieselAdvance > 0 && (
               <div className="flex justify-between gap-3 text-muted-foreground">
                 <dt>Diesel Advance</dt>
                 <dd className="shrink-0 tabular-nums">-{formatCurrency(totals.dieselAdvance)}</dd>
+              </div>
+            )}
+            {transportCharges > 0 && deductTransport && (
+              <div className="flex justify-between gap-3 text-muted-foreground">
+                <dt>Transport (deducted)</dt>
+                <dd className="shrink-0 tabular-nums">-{formatCurrency(transportCharges)}</dd>
+              </div>
+            )}
+            {totals.roundOff !== 0 && (
+              <div className="flex justify-between gap-3 text-muted-foreground">
+                <dt>Round off</dt>
+                <dd className="shrink-0 tabular-nums">{formatCurrency(totals.roundOff)}</dd>
               </div>
             )}
             <div className="mt-2 flex justify-between gap-3 border-t pt-2 text-lg font-bold">
@@ -506,7 +566,10 @@ export function GenerateDirectBillForm({
       <SubmitBar
         mode="create"
         pending={pending}
-        blocker={missingRate ? "Enter a rate for every tool with hours" : nothingBillable ? "Enter bucket hours, breaker hours or transport" : null}
+        onSaveDraft={() => {
+          if (formRef.current?.reportValidity()) void save(formRef.current, true);
+        }}
+        blocker={blocker}
         error={error}
         total={totals.total}
         idleLabel="Generate Bill"
@@ -523,16 +586,15 @@ export function GenerateDirectBillForm({
         onOpenChange={(open) => !open && setPreview(null)}
         customerId={customerId}
         bankAccountId={preview?.bankAccountId ?? ""}
+        showQr={showQr}
         pending={pending}
-        blocker={missingRate ? "Enter a rate for every tool with hours" : nothingBillable ? "Enter bucket hours, breaker hours or transport" : null}
+        blocker={blocker}
         onGenerate={() => {
           setPreview(null);
           formRef.current?.requestSubmit();
         }}
         bill={(() => {
           const ex = excavators.find((e) => e.id === preview?.excavatorId);
-          const taxPaise = toPaise(totals.tax);
-          const cgstPaise = Math.round(taxPaise / 2);
           const day = (v: string | undefined) => new Date(`${v || today}T00:00:00`);
           return {
             billNumber: billType === "NON_GST" && !manualNonGstNumber ? nextNonGstNumber : (preview?.billNumber ?? ""),
@@ -542,15 +604,16 @@ export function GenerateDirectBillForm({
             buyerGstin: preview?.buyerGstin || null,
             items: [],
             subtotal: totals.subtotal,
+            dueDate: dueDate ? day(dueDate) : null,
+            roundOff: totals.roundOff,
             transportCharges,
+            deductTransport,
             fuelCharges: 0,
             extraCharges: 0,
             bucketCharge: 0,
             breakerCharge: 0,
             discount: 0,
-            gstPercentage: billType === "GST" ? gstPercentage : null,
-            cgst: billType === "GST" ? fromPaise(cgstPaise) : null,
-            sgst: billType === "GST" ? fromPaise(taxPaise - cgstPaise) : null,
+            taxLines: billType === "GST" ? totals.taxLines : null,
             totalAmount: totals.total,
             notes: preview?.notes || null,
             isDirect: true,
@@ -562,6 +625,9 @@ export function GenerateDirectBillForm({
             bucketRate,
             breakerHours,
             breakerRate,
+            otherTools,
+            startMeter: meterValue(startMeter),
+            endMeter: meterValue(endMeter),
             dieselLiters,
             dieselPricePerLiter,
             dieselAdvance: totals.dieselAdvance,
@@ -590,20 +656,22 @@ function RecordedHoursNote({
     return <p className="-mt-2 text-xs text-muted-foreground">Pick the machine and dates to fill in the hours recorded in Site Analysis.</p>;
   }
   if (loading || !recorded) return <p className="-mt-2 text-xs text-muted-foreground">Checking recorded hours…</p>;
-  const has = recorded.bucket > 0 || recorded.breaker > 0;
+  const has = recorded.bucket > 0 || recorded.breaker > 0 || recorded.otherTools.length > 0;
+  const unnamed = Math.round((recorded.other - recorded.otherTools.reduce((s, t) => s + t.hours, 0)) * 100) / 100;
   return (
     <div className="-mt-2 flex flex-col gap-1 rounded-lg border border-info/30 bg-info/5 px-3 py-2 text-xs">
       {has ? (
         <p>
           <span className="font-semibold">From Site Analysis</span>
           {recorded.sites.length > 0 && <> ({recorded.sites.join(", ")})</>}: Bucket {formatHours(recorded.bucket)} · Breaker{" "}
-          {formatHours(recorded.breaker)} over {recorded.days} day{recorded.days === 1 ? "" : "s"}, not billed yet.
+          {formatHours(recorded.breaker)}
+          {recorded.otherTools.map((t) => ` · ${t.name} ${formatHours(t.hours)}`).join("")} over {recorded.days} day{recorded.days === 1 ? "" : "s"}, not billed yet.
         </p>
       ) : (
-        <p>No unbilled Bucket or Breaker work recorded for this machine and customer in these dates — enter the hours.</p>
+        <p>No unbilled work recorded for this machine and customer in these dates — enter the hours.</p>
       )}
-      {recorded.other > 0 && (
-        <p className="text-muted-foreground">{formatHours(recorded.other)} of other work (e.g. Chaining) is not included.</p>
+      {unnamed > 0 && (
+        <p className="text-muted-foreground">{formatHours(unnamed)} recorded without a tool is not included.</p>
       )}
       {recorded.billed > 0 && (
         <p className="text-muted-foreground">{formatHours(recorded.billed)} in these dates is already on a bill, so it is left out.</p>

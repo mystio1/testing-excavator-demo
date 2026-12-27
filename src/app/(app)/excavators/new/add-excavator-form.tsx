@@ -7,6 +7,7 @@ import { useApiForm } from "@/lib/use-api-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { MachineBillingFields, readMachineBilling } from "@/components/billing-fields";
 import { Card, CardContent } from "@/components/ui/card";
 
 export function AddExcavatorForm({ defaultServiceIntervalHrs }: { defaultServiceIntervalHrs: number }) {
@@ -32,6 +33,7 @@ export function AddExcavatorForm({ defaultServiceIntervalHrs }: { defaultService
       purchaseDate: fd.get("purchaseDate"),
       startingHourMeter: Number(fd.get("startingHourMeter")),
       serviceIntervalHrs: fd.get("serviceIntervalHrs") || undefined,
+      ...readMachineBilling(fd),
     });
   }
 
@@ -103,6 +105,7 @@ export function AddExcavatorForm({ defaultServiceIntervalHrs }: { defaultService
               Leave blank to use your default of every {defaultServiceIntervalHrs} hours.
             </p>
           </div>
+          <MachineBillingFields />
           {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
           <Button type="submit" size="lg" className="h-12 text-base" disabled={pending}>
             {pending ? "Saving..." : "Save Machine"}
