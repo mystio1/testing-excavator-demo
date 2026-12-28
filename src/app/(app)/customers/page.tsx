@@ -159,7 +159,7 @@ export default function CustomersPage() {
                           {formatCurrencyCompact(customer.pending)} pending
                         </span>
                       )}
-                      <WhatsAppButton mobile={customer.mobile} name={customer.name} pending={customer.pending} />
+                      <WhatsAppButton mobile={customer.mobile} name={customer.name} unpaid={customer.unpaidBills} />
                       <ArchiveCustomerButton id={customer.id} name={customer.name} />
                       <ArrowRight className="size-4 text-muted-foreground" />
                     </div>

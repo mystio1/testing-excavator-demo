@@ -242,7 +242,10 @@ export function buildBillsRegisterWorkbook(
   let row = headerRow + 1;
 
   bills.forEach((bill, i) => {
-    const pending = dec(bill.totalAmount).minus(bill.paidAmount);
+    // A draft or cancelled bill is listed, but nobody owes it.
+    const issued = bill.lifecycle === "ISSUED";
+    const status = issued ? bill.status : bill.lifecycle;
+    const pending = issued ? dec(bill.totalAmount).minus(bill.paidAmount) : dec(0);
     const sites = [...new Set(bill.items.map((item) => item.siteName))].join(", ");
     const bg = i % 2 === 0 ? "FFFFFFFF" : "FFF8FAFC";
 
@@ -254,8 +257,8 @@ export function buildBillsRegisterWorkbook(
       [5, sites || "—", "left"],
       [6, formatCurrency(bill.totalAmount.toNumber()), "right"],
       [7, formatCurrency(bill.paidAmount.toNumber()), "right"],
-      [8, formatCurrency(pending.toNumber()), "right"],
-      [9, bill.status, "right"],
+      [8, issued ? formatCurrency(pending.toNumber()) : "—", "right"],
+      [9, status, "right"],
     ];
     values.forEach(([col, value, align]) => {
       const cell = sheet.getCell(row, col);
@@ -264,8 +267,9 @@ export function buildBillsRegisterWorkbook(
       cell.fill = solidFill(bg);
       cell.border = thinBorder();
       if (col === 8 && pending.gt("0.01")) cell.font = { color: { argb: RED } };
-      if (col === 9) {
-        cell.font = { color: { argb: bill.status === "PAID" ? "FF15803D" : bill.status === "PARTIAL" ? "FFA16207" : RED } };
+      if (!issued) cell.font = { color: { argb: MUTED } };
+      else if (col === 9) {
+        cell.font = { color: { argb: status === "PAID" ? "FF15803D" : status === "PARTIAL" ? "FFA16207" : RED } };
       }
     });
     row++;
@@ -274,13 +278,17 @@ export function buildBillsRegisterWorkbook(
   row++;
   sheet.mergeCells(row, 1, row, 5);
   const totalLabelCell = sheet.getCell(row, 1);
-  totalLabelCell.value = `Total Bills: ${bills.length}`;
+  const live = bills.filter((b) => b.lifecycle === "ISSUED");
+  const cancelled = bills.filter((b) => b.lifecycle === "CANCELLED").length;
+  const drafts = bills.length - live.length - cancelled;
+  const left = [cancelled && `${cancelled} cancelled`, drafts && `${drafts} draft`].filter(Boolean).join(", ");
+  totalLabelCell.value = `Total Bills: ${live.length}${left ? ` (not counted: ${left})` : ""}`;
   totalLabelCell.font = { bold: true };
   totalLabelCell.alignment = { horizontal: "right" };
 
   // Column totals are exact decimal sums (never a running float total).
-  const totalAmount = sum(bills.map((b) => b.totalAmount));
-  const totalPaid = sum(bills.map((b) => b.paidAmount));
+  const totalAmount = sum(live.map((b) => b.totalAmount));
+  const totalPaid = sum(live.map((b) => b.paidAmount));
   const summaryCells: [number, string, string?][] = [
     [6, formatCurrency(totalAmount.toNumber())],
     [7, formatCurrency(totalPaid.toNumber())],

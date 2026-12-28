@@ -5,6 +5,7 @@ import { LIVE_BILL } from "@/lib/services/billLifecycle";
 import { recordAudit, type AuditActor } from "@/lib/audit";
 import { dec, round2, sum } from "@/lib/money";
 import { LEGACY_LIMIT, pageArgs, toPage, type PageParams } from "@/lib/pagination";
+import { MAX_REMINDER_BILLS, type UnpaidBills } from "@/lib/payment-reminder";
 import { billTotalsByCustomer, sumBills } from "@/lib/services/financials";
 import { getCustomerUnbilledWork, getUnbilledByCustomer } from "@/lib/services/siteAnalysis";
 import { isStale, resourceModified, withTx, type Tx } from "@/lib/tx";
@@ -71,9 +72,10 @@ export async function listCustomers(
   const { items, nextCursor } = toPage(rows, page.limit);
 
   const ids = items.map((c) => c.id);
-  const [pageTotals, unbilled, summary] = await Promise.all([
+  const [pageTotals, unbilled, unpaidBills, summary] = await Promise.all([
     items.length === 0 ? Promise.resolve([]) : billTotalsByCustomer(businessId, ids),
     getUnbilledByCustomer(businessId, ids),
+    getUnpaidBillsByCustomer(businessId, ids),
     page.cursor ? Promise.resolve(null) : getCustomerListSummary(businessId, where),
   ]);
   const totalsByCustomer = new Map(pageTotals.map((t) => [t.customerId, t._sum]));
@@ -90,10 +92,33 @@ export async function listCustomers(
       tripCount: c._count.workSessions,
       totalRevenue: round2(billed).toNumber(),
       pending: round2(billed.minus(dec(totals?.paidAmount))).toNumber(),
+      // What a payment reminder may ask for: `pending` also holds work not billed yet.
+      unpaidBills: unpaidBills.get(c.id) ?? { amount: 0, billNumbers: [], count: 0 },
     };
   });
 
   return { customers, nextCursor, summary };
+}
+
+/** The unpaid part of each customer's issued bills, with the bill numbers. */
+async function getUnpaidBillsByCustomer(businessId: string, customerIds: string[]): Promise<Map<string, UnpaidBills>> {
+  if (customerIds.length === 0) return new Map();
+  const bills = await db.bill.findMany({
+    where: { businessId, ...LIVE_BILL, status: { in: ["UNPAID", "PARTIAL"] }, customerId: { in: customerIds } },
+    orderBy: [{ billDate: "asc" }, { id: "asc" }],
+    select: { customerId: true, billNumber: true, totalAmount: true, paidAmount: true },
+  });
+  const byCustomer = new Map<string, UnpaidBills>();
+  for (const b of bills) {
+    const due = dec(b.totalAmount).minus(dec(b.paidAmount));
+    if (due.lte(0)) continue;
+    const row = byCustomer.get(b.customerId) ?? { amount: 0, billNumbers: [], count: 0 };
+    row.amount = round2(due.plus(row.amount)).toNumber();
+    row.count += 1;
+    if (row.billNumbers.length < MAX_REMINDER_BILLS) row.billNumbers.push(b.billNumber);
+    byCustomer.set(b.customerId, row);
+  }
+  return byCustomer;
 }
 
 /** Exact totals across every customer matching `where` (billed, still owed,
@@ -106,7 +131,7 @@ async function getCustomerListSummary(
     db.customer.findMany({ where, select: { id: true } }),
     db.bill.groupBy({
       by: ["customerId"],
-      where: { businessId, customer: where },
+      where: { businessId, ...LIVE_BILL, customer: where },
       _sum: { totalAmount: true, paidAmount: true },
     }),
     getUnbilledByCustomer(businessId),

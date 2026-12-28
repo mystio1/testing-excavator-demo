@@ -99,7 +99,7 @@ describe("customer totals are exact (NUMERIC, fractional paise)", () => {
   it("serializes money as plain numbers (JSON) with the existing keys", async () => {
     const page = await listCustomers(tenant.businessId);
     const row = JSON.parse(JSON.stringify(page)).customers.find((c: { name: string }) => c.name === "Main Co");
-    expect(Object.keys(row).sort()).toEqual(["companyName", "id", "mobile", "name", "pending", "totalRevenue", "tripCount"]);
+    expect(Object.keys(row).sort()).toEqual(["companyName", "id", "mobile", "name", "pending", "totalRevenue", "tripCount", "unpaidBills"]);
     expect(typeof row.totalRevenue).toBe("number");
     expect(typeof row.pending).toBe("number");
   });
