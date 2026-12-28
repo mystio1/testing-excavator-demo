@@ -25,7 +25,7 @@ export function ProfitOverview({
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted-foreground">
-        Revenue − Expenses = Net Profit, for {periodLabel}. Diesel is already taken off the revenue.
+        Revenue − Expenses = Net Profit, for {periodLabel}.
       </p>
 
       {/* Explicit rows (not 3 independently-flowing cells) so the values

@@ -411,7 +411,7 @@ export async function getMonthlyHoursTrend(businessId: string, range?: Dashboard
 
 /** What the Revenue card, its chart and Business Profit are worked out from, for the whole window. */
 async function loadRevenue(businessId: string, { from, to }: DashboardRange) {
-  const [work, purchases, hires, business, machines] = await Promise.all([
+  const [work, purchases, hires, business, machines, bills] = await Promise.all([
     getWorkAtSetRates(businessId, from, to),
     db.excavatorExpense.findMany({
       where: { businessId, type: "DIESEL", date: { gte: from, lte: to } },
@@ -420,13 +420,26 @@ async function loadRevenue(businessId: string, { from, to }: DashboardRange) {
     hiresFor(businessId),
     db.business.findUniqueOrThrow({ where: { id: businessId }, select: { dieselPricePerLitre: true } }),
     db.excavator.findMany({ where: { businessId }, select: { id: true, name: true }, orderBy: [{ name: "asc" }, { id: "asc" }] }),
+    db.bill.findMany({
+      where: { businessId, ...LIVE_BILL, billDate: { gte: from, lte: to } },
+      select: {
+        billDate: true, isDirect: true, subtotal: true, customTotal: true, discount: true,
+        transportCharges: true, fuelCharges: true, extraCharges: true, bucketCharge: true, breakerCharge: true,
+        deductTransport: true, deductFuel: true, deductExtra: true,
+        items: { where: { workSessionId: null }, select: { amount: true } },
+      },
+    }),
   ]);
-  return { work, purchases, hires, price: business.dieselPricePerLitre, machines };
+  return { work, purchases, hires, price: business.dieselPricePerLitre, machines, bills };
 }
 
 /**
- * REVENUE = hours worked x the site's set rate + monthly hire - diesel. Bills play no part.
- * Diesel is costed per machine: its recorded diesel purchases when there are any, otherwise its litres x the diesel price from Settings. `period` is where that choice is made:
+ * REVENUE = hours worked x the site's set rate + monthly hire
+ *         + bill lines not tied to logged work (Direct and Summary bills), by bill date
+ *         + bill charges (transport, fuel, extra, bucket/breaker charge, minus discount), by bill date.
+ *   GST is left out: it is collected for the government, not earned. A bill for logged work adds nothing:
+ *   that work already counts on the day it was done.
+ * Diesel is NOT taken off: it is an expense (see getProfitOverview), worked out here because it is costed per machine: its recorded diesel purchases when there are any, otherwise its litres x the diesel price from Settings. `period` is where that choice is made:
  * a chart passes its whole range, so that its points add up to the card.
  */
 function revenueIn(data: Awaited<ReturnType<typeof loadRevenue>>, window: DashboardRange, period = window) {
@@ -452,20 +465,38 @@ function revenueIn(data: Awaited<ReturnType<typeof loadRevenue>>, window: Dashbo
   const workValue = round2(sum(machines.map((m) => m.value)));
   const diesel = round2(sum(machines.map((m) => m.diesel)));
   const rental = hireTotal(data.hires, window.from, window.to);
+  const bills = data.bills.filter((b) => inPoint(b.billDate, window));
+  const billLines = round2(sum(bills.flatMap((b) => [b.customTotal, ...(b.isDirect ? [b.subtotal] : b.items.map((i) => i.amount))])));
+  // A charge deducted from its bill is not income (nor does it lower the work's value, like customer diesel).
+  const billCharges = round2(
+    sum(
+      bills.map((b) =>
+        sum([
+          b.deductTransport ? 0 : b.transportCharges,
+          b.deductFuel ? 0 : b.fuelCharges,
+          b.deductExtra ? 0 : b.extraCharges,
+          b.bucketCharge,
+          b.breakerCharge,
+        ]).minus(dec(b.discount)),
+      ),
+    ),
+  );
   // The same rent by machine: hireTotal adds whole paise, so these add up to `rental` exactly.
   const hires = data.machines
     .map(({ id, name }) => ({ id, name, rent: hireTotal(data.hires.filter((h) => h.excavatorId === id), window.from, window.to) }))
     .filter((h) => h.rent !== 0);
   return {
-    revenue: round2(workValue.plus(rental).minus(diesel)).toNumber(),
+    revenue: round2(sum([workValue, rental, billLines, billCharges])).toNumber(),
     hours: hoursOf(work, "hours"),
     hireHours: hoursOf(work, "hireHours"),
     unpricedHours: hoursOf(work, "unpricedHours"),
     workValue: workValue.toNumber(),
     rental,
     hires,
-    /** Work and monthly rent together, before diesel. */
-    earned: round2(workValue.plus(rental)).toNumber(),
+    /** Direct and Summary bill lines, and bill charges less discounts. Both before GST. */
+    billLines: billLines.toNumber(),
+    billCharges: billCharges.toNumber(),
+    /** An expense, not part of `revenue`. */
     diesel: diesel.toNumber(),
     dieselPricePerLitre: data.price == null ? null : toNumber(data.price),
     /** Litres that cost nothing here because no diesel price is set. */
@@ -590,7 +621,7 @@ export async function getDashboardSummary(businessId: string, range?: DashboardR
 
   const hires = await hiresFor(businessId);
   const rentalAllTime = hireTotal(hires, new Date("1900-01-01"), new Date("9999-12-31"));
-  // Hours x set rate + hire - diesel. The bills of the window are only in Total and Pending below.
+  // Work + hire + Direct/Summary bills, before GST and before any expense (see revenueIn).
   const revenueThisMonth = revenueDetail.revenue;
   const billedAndHire = round2(dec(revenueAgg._sum.totalAmount).plus(hireTotal(hires, start, end)));
   const amountReceived = round2(receivedAgg._sum.amount).toNumber();
@@ -1056,40 +1087,23 @@ export async function getTopCustomersByRevenue(businessId: string, limit = 5, ra
 /**
  * "Business Profit Overview" for the range (default: this calendar month).
  *
- * REVENUE = the Revenue card, to the paisa (see revenueIn): hours x set rate + monthly rent - diesel.
- *   Diesel is taken off there, so it is not an expense again here.
+ * REVENUE = the Revenue card, to the paisa (see revenueIn): work at set rates + monthly rent + Direct and
+ *   Summary bills + bill charges, before GST.
  * EXPENSES = operator salary (monthly cost prorated by days, never for days after today)
  *          + maintenance (service records' cost + Repair / Service / Parts / Tyres expenses)
+ *          + diesel, per machine: the diesel purchases recorded for it in the period when there are
+ *            any, otherwise the litres recorded on its work x the diesel price from Settings
  *          + other recorded expenses (Transport / Other).
  * ACTUAL PROFIT = REVENUE - EXPENSES.
- * Bills do not change it: a Direct or Summary bill is often for work that is in the daily log too, and
- * would count twice. What such bills and bill charges add up to is given apart, in `notCounted`.
+ * Direct and Summary bills are for work that was never logged; one made for logged work would count twice.
  */
 export async function getProfitOverview(businessId: string, range?: DashboardRange) {
   const { from: start, to: end } = resolveRange(range);
   const inRange = { gte: start, lte: end };
 
-  const [earned, unlinkedItems, directBills, billCharges, serviceAgg, expenses, salaryCostRaw] =
+  const [earned, serviceAgg, expenses, salaryCostRaw] =
     await Promise.all([
       loadRevenue(businessId, { from: start, to: end }).then((d) => revenueIn(d, { from: start, to: end })),
-      db.billItem.aggregate({
-        where: { workSessionId: null, bill: { businessId, ...LIVE_BILL, isDirect: false, billDate: inRange } },
-        _sum: { amount: true },
-      }),
-      db.bill.aggregate({ where: { businessId, ...LIVE_BILL, isDirect: true, billDate: inRange }, _sum: { subtotal: true } }),
-      db.bill.groupBy({
-        by: ["deductTransport", "deductFuel", "deductExtra"],
-        where: { businessId, ...LIVE_BILL, billDate: inRange },
-        _sum: {
-          customTotal: true,
-          transportCharges: true,
-          fuelCharges: true,
-          extraCharges: true,
-          bucketCharge: true,
-          breakerCharge: true,
-          discount: true,
-        },
-      }),
       db.serviceRecord.aggregate({ where: { businessId, serviceDate: inRange }, _sum: { cost: true } }),
       db.excavatorExpense.groupBy({
         by: ["type"],
@@ -1101,21 +1115,7 @@ export async function getProfitOverview(businessId: string, range?: DashboardRan
 
   // ---- revenue ----
   const revenue = dec(earned.revenue);
-  const otherBillLines = round2(sum([unlinkedItems._sum.amount, directBills._sum.subtotal, ...billCharges.map((c) => c._sum.customTotal)]));
-  // A charge deducted from its bill is not income (nor does it lower the work's value, like customer diesel).
-  const charges = round2(
-    sum(
-      billCharges.map(({ _sum: c, ...g }) =>
-        sum([
-          g.deductTransport ? 0 : c.transportCharges,
-          g.deductFuel ? 0 : c.fuelCharges,
-          g.deductExtra ? 0 : c.extraCharges,
-          c.bucketCharge,
-          c.breakerCharge,
-        ]).minus(dec(c.discount)),
-      ),
-    ),
-  );
+
   // ---- expenses ----
   const salaryCost = round2(salaryCostRaw);
   const typeSum = (types: string[]) =>
@@ -1125,7 +1125,7 @@ export async function getProfitOverview(businessId: string, range?: DashboardRan
   const maintenanceCost = round2(serviceCost.plus(repairCost));
   const otherCost = round2(typeSum(["TRANSPORT", "OTHER"]));
 
-  const expensesTotal = round2(sum([salaryCost, maintenanceCost, otherCost]));
+  const expensesTotal = round2(sum([salaryCost, maintenanceCost, earned.diesel, otherCost]));
   const netProfit = round2(revenue.minus(expensesTotal));
   // A percentage, not money: computed from the exact 2-dp figures, rounded to 1 dp.
   const profitMarginPct = revenue.gt(0) ? Math.round((netProfit.toNumber() / revenue.toNumber()) * 1000) / 10 : 0;
@@ -1137,6 +1137,7 @@ export async function getProfitOverview(businessId: string, range?: DashboardRan
     profitMarginPct,
     breakdown: [
       { label: "Operator Salary", amount: salaryCost.toNumber() },
+      { label: "Diesel", amount: earned.diesel },
       { label: "Maintenance", amount: maintenanceCost.toNumber() },
       { label: "Other Expenses", amount: otherCost.toNumber() },
     ].filter((b) => b.amount > 0),
@@ -1145,32 +1146,35 @@ export async function getProfitOverview(businessId: string, range?: DashboardRan
       from: start.toISOString().slice(0, 10),
       to: end.toISOString().slice(0, 10),
       revenue: {
-        // workValue + rental - diesel = revenue.
+        // workValue + rental + otherBillLines + charges = revenue.
         workValue: earned.workValue,
         rental: earned.rental,
-        diesel: earned.diesel,
-        uncostedLitres: earned.uncostedLitres,
+        otherBillLines: earned.billLines,
+        charges: earned.billCharges,
         workHours: earned.hours,
         unpricedHours: earned.unpricedHours,
         unpricedWork: earned.unpricedHours > 0 ? await getUnpricedWork(businessId, start, end, true) : [],
-        // For older apps, whose Detail adds up these four.
-        work: earned.revenue,
+        // For older apps, whose Detail shows these.
+        work: round2(dec(earned.workValue).plus(earned.rental)).toNumber(),
         workBilled: 0,
         workUnbilled: earned.workValue,
-        otherBillLines: 0,
-        charges: 0,
       },
-      /** Bill money that is not tied to logged work, so not part of the profit. */
-      notCounted: { billLines: otherBillLines.toNumber(), charges: charges.toNumber() },
       expenses: {
         salary: salaryCost.toNumber(),
         service: serviceCost.toNumber(),
         repairs: repairCost.toNumber(),
-        // Already off the revenue. Older apps list these as an expense.
-        diesel: 0,
+        diesel: earned.diesel,
         dieselPricePerLitre: earned.dieselPricePerLitre,
         uncostedLitres: earned.uncostedLitres,
-        dieselMachines: [],
+        dieselMachines: earned.machines
+          .filter((m) => m.fromPurchases || m.litres > 0)
+          .map((m) => ({
+            id: m.id,
+            name: m.name,
+            litres: m.litres,
+            method: m.fromPurchases ? ("purchases" as const) : earned.dieselPricePerLitre == null ? ("no-price" as const) : ("litres" as const),
+            cost: m.diesel,
+          })),
         other: otherCost.toNumber(),
       },
     },

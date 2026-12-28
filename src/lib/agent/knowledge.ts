@@ -493,7 +493,7 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
     keywords: ["dashboard", "home", "revenue", "amount received", "total amount", "pending amount", "kitna aaya", "kamai", "hisab"],
     body:
       "The date filter at the top of Home applies to every figure below it; it starts on this month.\n" +
-      "- Revenue: approved hours worked in the chosen dates × the site's set rate, plus monthly rental, minus diesel, billed or not. Detail lists machines.\n" +
+      "- Revenue: approved hours worked in the chosen dates × the site's set rate, monthly rental, and Direct/Summary bills before GST. Diesel is not taken off.\n" +
       "- Amount Received: payments dated in the chosen dates.\n" +
       "- Total Amount: bills of those dates (with GST), monthly rental and approved work not billed yet (at site rates).\n" +
       "- Pending Amount: Total Amount minus what has been paid on those bills. Its Detail button shows the parts and which customers owe. All-time pending is written under the filter.\n" +
@@ -505,9 +505,9 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
     title: "How profit is calculated",
     keywords: ["profit", "fayda", "munafa", "nafa", "loss", "nuksan", "profit kaise", "margin", "business profit"],
     body:
-      "Business Profit on Home follows the date filter. Its revenue is the same figure as the Revenue card: approved hours × the site's set rate, plus monthly rent, minus diesel. " +
-      "Expenses are operator salary, service records, repairs and other recorded expenses. Diesel is not an expense again, because it is already off the revenue. " +
-      "Profit = revenue − expenses. Bills, GST, bill charges and operator advances do not change it. Detail shows every part.",
+      "Business Profit on Home follows the date filter. Its revenue is the same figure as the Revenue card: approved hours × the site's set rate, monthly rent, Direct and Summary bills and bill charges, before GST. " +
+      "Expenses are operator salary, diesel, service records, repairs and other recorded expenses. " +
+      "Profit = revenue − expenses. GST and operator advances do not change it. Detail shows every part.",
   },
   {
     id: "reports.mismatch",
@@ -515,7 +515,7 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
     keywords: ["mismatch", "different", "match nahi", "alag", "galat total", "pending different", "hours different", "reconcile"],
     body:
       "Different screens measure different things:\n" +
-      "- Dashboard figures are for the dates chosen at the top of Home; Revenue is hours × set rate minus diesel, by work date; Total and Pending use bills by bill date, including GST.\n" +
+      "- Dashboard figures are for the dates chosen at the top of Home; Revenue is hours × set rate by work date, plus Direct/Summary bills; Total and Pending use bills by bill date, including GST.\n" +
       "- Site Analysis values approved work by work date, excluding GST and bill charges, and does not include Summary or Direct bills.\n" +
       "- Customer and dashboard Pending include work not billed yet.\n" +
       "- An operator's reading counts in the hours once it is approved.\n" +

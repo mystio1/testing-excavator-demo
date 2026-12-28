@@ -360,11 +360,11 @@ describe("charges deducted from the total", () => {
     const row = await fresh(ok(await createDirectBill(t.businessId, t.actor, { ...input, billType: "NON_GST" })).bill.id);
     expect([s(row.totalAmount), row.deductTransport]).toEqual(["700", true]);
     await flagged(row.id);
-    // The work is worth 1000; the deducted transport is not income. A bill is not revenue by itself.
+    // The work is worth 1000; the deducted transport is not income.
     const after = await getProfitOverview(t.businessId, { from: new Date("2031-05-01"), to: new Date("2031-05-31") });
-    expect(after.details.notCounted.billLines - before.details.notCounted.billLines).toBe(1000);
-    expect(after.details.notCounted.charges).toBe(before.details.notCounted.charges);
-    expect(after.revenue).toBe(before.revenue);
+    expect(after.details.revenue.otherBillLines - before.details.revenue.otherBillLines).toBe(1000);
+    expect(after.details.revenue.charges).toBe(before.details.revenue.charges);
+    expect(after.revenue - before.revenue).toBe(1000);
     expect(generateDirectBillSchema.safeParse({ ...input, bucketHours: 0 }).success).toBe(false);
     expect(generateDirectBillSchema.safeParse({ ...input, bucketHours: 0, deductTransport: false }).success).toBe(true);
   });
