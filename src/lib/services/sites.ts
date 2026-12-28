@@ -1,3 +1,5 @@
+import { Prisma } from "@/generated/prisma/client";
+import { ATTACHMENT_VALUES, readToolRates, sameTool, toolRateOf, TOOL_REQUIRED_MESSAGE, type ToolRates } from "@/lib/attachments";
 import { db } from "@/lib/db";
 import { fail } from "@/lib/api-error";
 import { recordAudit, type AuditActor } from "@/lib/audit";
@@ -9,10 +11,36 @@ import type { CreateSiteInput, UpdateSiteInput, UpdateSiteRatesInput } from "@/l
 export async function listSiteOptions(businessId: string) {
   return db.site.findMany({
     where: { businessId },
-    select: { id: true, name: true, customerId: true, status: true, bucketRate: true, breakerRate: true },
+    select: { id: true, name: true, customerId: true, status: true, bucketRate: true, breakerRate: true, toolRates: true },
     orderBy: { name: "asc" },
   });
 }
+
+/** The tools to offer when recording work: the standard ones, then those added to any site's rates. */
+export async function listTools(businessId: string): Promise<string[]> {
+  const sites = await db.site.findMany({
+    where: { businessId, toolRates: { not: Prisma.DbNull } },
+    select: { toolRates: true },
+  });
+  const tools: string[] = [...ATTACHMENT_VALUES];
+  for (const name of sites.flatMap((s) => Object.keys(readToolRates(s.toolRates))).sort()) {
+    if (!tools.some((t) => sameTool(t, name))) tools.push(name);
+  }
+  return tools;
+}
+
+/** Refuses a tool this business does not have. One that was removed since is still accepted: work
+ * entered without a network can arrive after that. */
+export async function toolProblem(tx: Tx, businessId: string, tool: string | null | undefined) {
+  if (!tool || (ATTACHMENT_VALUES as readonly string[]).includes(tool)) return null;
+  const rates = await tx.siteRateHistory.findMany({
+    where: { businessId, toolRates: { not: Prisma.DbNull } },
+    select: { toolRates: true },
+  });
+  return rates.some((r) => toolRateOf(r.toolRates, tool) !== null) ? null : fail("VALIDATION_FAILED", TOOL_REQUIRED_MESSAGE);
+}
+
+const toolRatesColumn = (rates: ToolRates) => (Object.keys(rates).length ? rates : Prisma.DbNull);
 
 /** Site names are matched case-insensitively and ignoring surrounding spaces
  * (a plain equality lookup would let "Kharadi" and "kharadi" become two Site
@@ -136,10 +164,12 @@ export async function updateSite(
 }
 
 /**
- * Changes a site's bucket / breaker rates from `effectiveFrom` (default today). Writes a
+ * Changes a site's bucket / breaker / other tool rates from `effectiveFrom` (default today). Writes a
  * SiteRateHistory row and refreshes Site.bucketRate / breakerRate (= the row in force today, allowing a day of timezone slack: the
  * latest effectiveFrom, newest first on ties) in one transaction, audited. Earlier work keeps the
  * rate in force on its date and bills keep their own BillItem snapshot, so nothing existing changes.
+ * The one exception is a tool the site had no rate for: like a site's first rates, it applies from the
+ * start, so the tool's earlier work stops counting as 0.
  */
 export async function updateSiteRates(
   businessId: string,
@@ -162,8 +192,25 @@ export async function updateSiteRates(
       return fail("BAD_REQUEST", "The new rates cannot start in the future");
     }
 
+    const toolRates: ToolRates = input.toolRates
+      ? Object.fromEntries(input.toolRates.map((t) => [t.name, t.rate]))
+      : readToolRates(before.toolRates);
+    const added = Object.entries(toolRates).filter(([name]) => toolRateOf(before.toolRates, name) === null);
+    if (added.length) {
+      for (const row of await tx.siteRateHistory.findMany({ where: { siteId: id, businessId } })) {
+        const missing = added.filter(([name]) => toolRateOf(row.toolRates, name) === null);
+        if (!missing.length) continue;
+        await tx.siteRateHistory.update({
+          where: { id: row.id, businessId },
+          data: { toolRates: { ...readToolRates(row.toolRates), ...Object.fromEntries(missing) } },
+        });
+      }
+    }
     await tx.siteRateHistory.create({
-      data: { businessId, siteId: id, bucketRate: input.bucketRate, breakerRate: input.breakerRate, effectiveFrom },
+      data: {
+        businessId, siteId: id, bucketRate: input.bucketRate, breakerRate: input.breakerRate,
+        toolRates: toolRatesColumn(toolRates), effectiveFrom,
+      },
     });
     // The site's "current" rate is the history row in force today (a back-dated change must not override a newer one).
     const current = await tx.siteRateHistory.findFirst({
@@ -175,6 +222,7 @@ export async function updateSiteRates(
       data: {
         bucketRate: current?.bucketRate ?? null,
         breakerRate: current?.breakerRate ?? null,
+        toolRates: toolRatesColumn(readToolRates(current?.toolRates)),
         version: { increment: 1 },
       },
     });
@@ -184,8 +232,8 @@ export async function updateSiteRates(
       action: "site.rates",
       entityType: "Site",
       entityId: id,
-      before: { bucketRate: before.bucketRate, breakerRate: before.breakerRate },
-      after: { bucketRate: site.bucketRate, breakerRate: site.breakerRate },
+      before: { bucketRate: before.bucketRate, breakerRate: before.breakerRate, toolRates: before.toolRates },
+      after: { bucketRate: site.bucketRate, breakerRate: site.breakerRate, toolRates: site.toolRates },
       details: { effectiveFrom: effectiveFrom.toISOString().slice(0, 10) },
     });
     return { site } as const;

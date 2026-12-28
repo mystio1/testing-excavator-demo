@@ -3,27 +3,26 @@
 import { Capacitor } from "@capacitor/core";
 import { MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { paymentReminderMessage, type UnpaidBills } from "@/lib/payment-reminder";
 
 export function WhatsAppButton({
   mobile,
   name,
-  pending,
+  unpaid,
   label,
   className,
 }: {
   mobile: string;
   name: string;
-  pending: number;
+  /** Issued bills only: never work that has not been billed. */
+  unpaid: UnpaidBills;
   /** A normal button with this word on it, instead of only the icon. */
   label?: string;
   className?: string;
 }) {
   const digits = mobile.replace(/\D/g, "");
   const phone = digits.length === 10 ? `91${digits}` : digits;
-  const message =
-    pending > 0.01
-      ? `Hi ${name}, this is a reminder that you have a pending payment of ₹${pending.toLocaleString("en-IN")}. Thank you!`
-      : `Hi ${name}!`;
+  const message = paymentReminderMessage(name, unpaid);
   const waUrl = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
 
   function openWhatsApp(e: React.MouseEvent) {

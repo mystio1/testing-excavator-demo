@@ -18,7 +18,8 @@ import { formatCurrency, formatCurrencyCompact } from "@/lib/utils/currency";
 import { formatHours } from "@/lib/utils/hours";
 import { Breadcrumbs, DateRangeFilter, KeyValue, SITE_TYPE_LABEL, SiteStatusBadge, fmtDay, qs } from "../shared";
 import { DailyReadingsTable, DieselEntriesList } from "../readings-tables";
-import { EditSiteDialog, RatesCard } from "../site-forms";
+import { RatesCard } from "../rates-card";
+import { EditSiteDialog } from "../site-forms";
 import { SiteReport } from "./site-report";
 import { ShareSiteReportButton } from "./share-site-report-button";
 import Loading from "../../loading";
@@ -99,6 +100,7 @@ export default function SiteDetailPage() {
               version={site.version}
               bucketRate={site.bucketRate}
               breakerRate={site.breakerRate}
+              toolRates={site.toolRates}
               onReload={() => void mutate()}
             />
             <div className="grid grid-cols-2 gap-x-6 gap-y-1 border-t pt-3 text-sm sm:max-w-md">
@@ -128,6 +130,7 @@ export default function SiteDetailPage() {
                       <span>{h.effectiveFrom === "1970-01-01" ? "From the start" : `From ${fmtDay(h.effectiveFrom)}`}</span>
                       <span className="tabular-nums">
                         Bucket {h.bucketRate != null ? formatCurrency(h.bucketRate) : "—"} · Brekar {h.breakerRate != null ? formatCurrency(h.breakerRate) : "—"}
+                        {Object.entries(h.toolRates).map(([tool, rate]) => ` · ${tool} ${formatCurrency(rate)}`)}
                       </span>
                     </p>
                   ))}

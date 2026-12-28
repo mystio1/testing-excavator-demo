@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { formatCurrencyCompact } from "@/lib/utils/currency";
+import { formatHours } from "@/lib/utils/hours";
 
 type CustomerRow = {
   customerId: string;
@@ -7,6 +8,7 @@ type CustomerRow = {
   revenue: number;
   received: number;
   pending: number;
+  unbilledHours: number;
 };
 
 const MEDALS = ["🥇", "🥈", "🥉"];
@@ -27,10 +29,16 @@ export function TopCustomers({ customers }: { customers: CustomerRow[] }) {
             <p className="truncate text-[15px] font-bold">{c.name}</p>
           </div>
           <div className="shrink-0 text-right text-sm">
-            <p className="text-base font-extrabold tabular-nums">{formatCurrencyCompact(c.revenue)}</p>
-            <p className={c.pending > 0.01 ? "text-xs font-medium text-destructive" : "text-xs font-medium text-working"}>
-              {c.pending > 0.01 ? `${formatCurrencyCompact(c.pending)} pending` : "Fully received"}
+            <p className="text-base font-extrabold tabular-nums">
+              {c.revenue > 0 ? formatCurrencyCompact(c.revenue) : formatHours(c.unbilledHours)}
             </p>
+            {c.revenue > 0 ? (
+              <p className={c.pending > 0.01 ? "text-xs font-medium text-destructive" : "text-xs font-medium text-working"}>
+                {c.pending > 0.01 ? `${formatCurrencyCompact(c.pending)} pending` : "Fully received"}
+              </p>
+            ) : (
+              <p className="text-xs font-medium text-muted-foreground">No rate, or on monthly rent</p>
+            )}
           </div>
         </Link>
       ))}

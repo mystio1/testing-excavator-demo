@@ -4,7 +4,8 @@
  * Rolling rotation WITHOUT logging everyone out:
  *   1. set AUTH_SECRET_PREVIOUS to the current AUTH_SECRET value,
  *   2. set AUTH_SECRET to a new random value, deploy;
- *   3. after the longest session lifetime (30 days, see src/lib/auth.ts) remove AUTH_SECRET_PREVIOUS.
+ *   3. after 30 days (owner sessions, see src/lib/auth.ts) remove AUTH_SECRET_PREVIOUS. Operators who opened the app
+ *      in that time were moved to the new secret (src/lib/operator-session.ts); one who did not must log in again.
  * New cookies are encrypted with AUTH_SECRET; cookies issued under the previous value still decrypt (Auth.js
  * matches the key by its thumbprint) and are re-issued under the new one as they are used.
  *

@@ -9,6 +9,7 @@ import { useLogout } from "@/lib/use-logout";
 import { SUPPORT_EMAIL, supportMailto } from "@/lib/support-contact";
 import { PIN_UNLOCKED_KEY } from "@/lib/appLock";
 import { ExcavatorLogo } from "@/components/excavator-logo";
+import { ToolsProvider } from "@/components/tools-context";
 import { AppLockScreen } from "@/components/app-lock-screen";
 import { Button } from "@/components/ui/button";
 import { Sidebar } from "@/components/shell/sidebar";
@@ -24,6 +25,7 @@ type LayoutData = {
   alerts: Alert[];
   frozen: boolean;
   hasPin: boolean;
+  tools?: string[];
   /** Per-business switch. Absent on an older cached response, which is treated
    * as off rather than on: not offering the assistant is recoverable, offering
    * one the server will refuse is just a button that fails. */
@@ -130,7 +132,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         <MobileTopBar businessName={data.businessName} alerts={data.alerts} />
         <DesktopTopHeader ownerName={data.ownerName} alerts={data.alerts} />
         <main id="main-content" tabIndex={-1} className="flex-1 overflow-x-hidden outline-none bg-background pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-0">
-          {children}
+          <ToolsProvider tools={data.tools}>{children}</ToolsProvider>
         </main>
         <BottomNav />
       </div>

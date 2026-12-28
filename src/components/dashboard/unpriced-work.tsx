@@ -14,7 +14,7 @@ function reason(e: Entry) {
     return `This site has no ${name} rate. Set it with "Effective from" on or before ${formatDate(e.date)}.`;
   }
   return e.tool
-    ? `Sites have rates only for Bucket and Breaker, not for ${e.tool}. Its price is entered on the bill.`
+    ? `This site has no ${e.tool} rate. Open the site and tap Add Tool to set one.`
     : "No tool was chosen for this work, so there is no rate to use.";
 }
 

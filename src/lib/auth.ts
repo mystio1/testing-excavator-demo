@@ -46,6 +46,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   // A single string normally; [current, previous] during a rolling AUTH_SECRET rotation (src/lib/auth-secrets.ts).
   secret: authSecrets(),
   // Stateless JWT cookie, valid for at most 30 days (Auth.js's default, now explicit).
+  // Operator logins are extended while in use, so they stay in: src/lib/operator-session.ts.
   // It is NOT the only gate: every request re-checks the account in the database
   // (src/lib/session.ts), so a password change, "sign out everywhere", a disabled
   // operator login or a frozen/deleted account takes effect at once, not at expiry.

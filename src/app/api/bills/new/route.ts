@@ -1,5 +1,6 @@
 import { requireBusinessApi } from "@/lib/api-auth";
 import { listCustomerOptions } from "@/lib/services/customers";
+import { readToolRates } from "@/lib/attachments";
 import { listSiteOptions } from "@/lib/services/sites";
 import { listExcavatorOptions } from "@/lib/services/excavators";
 import { getBusinessSettings, listBankAccounts, paymentQrOptions } from "@/lib/services/settings";
@@ -54,6 +55,7 @@ export const GET = withApi("bills.new-form", async (req) => {
       return {
         bucketRate: Number(rates.bucketRate),
         breakerRate: Number(rates.breakerRate),
+        toolRates: readToolRates(rates.toolRates),
         id: s.id,
         excavatorName: s.excavator.name,
         machineNumber: s.excavator.machineNumber,

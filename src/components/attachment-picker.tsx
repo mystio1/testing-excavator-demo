@@ -3,6 +3,7 @@
 import { useId, useState } from "react";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import { useTools } from "@/components/tools-context";
 import { ATTACHMENT_VALUES, type AttachmentValue } from "@/lib/attachments";
 
 // Re-exported for existing importers; the canonical list lives in
@@ -32,6 +33,9 @@ export function AttachmentPicker({
   onValueChange?: (value: string) => void;
 }) {
   const [value, setValue] = useState(defaultValue ?? "");
+  const tools = useTools();
+  // Work already saved with a tool that was removed since still shows it.
+  const options = defaultValue && !tools.includes(defaultValue) ? [...tools, defaultValue] : tools;
   const labelId = useId();
   const errorId = useId();
 
@@ -56,7 +60,7 @@ export function AttachmentPicker({
       </Label>
       <input type="hidden" name={name} value={value} />
       <div className={cn("grid grid-cols-3 gap-2", error && "rounded-lg ring-2 ring-destructive/60 ring-offset-2 ring-offset-background")}>
-        {ATTACHMENT_VALUES.map((opt) => (
+        {options.map((opt) => (
           <button
             key={opt}
             type="button"
@@ -74,13 +78,13 @@ export function AttachmentPicker({
             data-agent-label={opt}
             onClick={() => select(opt)}
             className={cn(
-              "h-11 rounded-lg border text-sm font-semibold transition-colors",
+              "min-h-11 min-w-0 rounded-lg border px-1 py-1 text-sm font-semibold break-words transition-colors",
               value === opt
                 ? "border-primary bg-primary text-primary-foreground"
                 : "border-control bg-muted text-muted-foreground",
             )}
           >
-            {optionLabels?.[opt] ?? opt}
+            {optionLabels?.[opt as AttachmentValue] ?? opt}
           </button>
         ))}
       </div>

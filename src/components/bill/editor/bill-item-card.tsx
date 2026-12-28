@@ -4,6 +4,7 @@ import { Copy, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/native-select";
+import { useTools } from "@/components/tools-context";
 import { formatCurrency } from "@/lib/utils/currency";
 import { Field, MachineOptions, SITE_LIST_ID, toolOptions } from "./form-parts";
 import { TaxSelect } from "../tax-select";
@@ -28,6 +29,7 @@ export function BillItemCard({
   tax: RowTax;
 }) {
   const n = index + 1;
+  const tools = useTools();
   return (
     <li className="@container rounded-xl border border-border bg-muted/30 p-3 dark:bg-background/40">
       <div className="mb-3 flex items-center justify-between gap-2">
@@ -164,7 +166,7 @@ export function BillItemCard({
               className="h-11 min-w-0"
             >
               <option value="">None</option>
-              {toolOptions(row.attachment).map((t) => (
+              {toolOptions(tools, row.attachment).map((t) => (
                 <option key={t} value={t}>
                   {t}
                 </option>

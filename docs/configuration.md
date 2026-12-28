@@ -160,7 +160,7 @@ Consequences:
 | 1 | Generate a new value (32 random bytes: the command in `.env.example`) |
 | 2 | In Render: set `AUTH_SECRET_PREVIOUS` to the current `AUTH_SECRET`, then set `AUTH_SECRET` to the new value; redeploy once |
 | 3 | Existing sessions keep working and are re-signed with the new key on their next session read |
-| 4 | After the session lifetime (30 days, `maxAge` in `src/lib/auth.ts`), remove `AUTH_SECRET_PREVIOUS` and redeploy. Sessions not used in 30 days have expired anyway |
+| 4 | After the session lifetime (30 days, `maxAge` in `src/lib/auth.ts`), remove `AUTH_SECRET_PREVIOUS` and redeploy. Owner sessions of that age have expired anyway; an operator who has not opened the app in that time must log in again |
 
 Not verified: the effect on Auth.js's own CSRF cookie, which is hashed with the key list (`@auth/core/lib/actions/callback/oauth/csrf-token.js`), for a login form open at the moment of the switch. The app's own protection is the Origin check ([ADR-0004](adr/0004-csrf-and-session-strategy.md)).
 

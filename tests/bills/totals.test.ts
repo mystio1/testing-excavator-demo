@@ -362,6 +362,8 @@ describe("charges deducted from the total", () => {
     await flagged(row.id);
     // The work is worth 1000; the deducted transport is not income.
     const after = await getProfitOverview(t.businessId, { from: new Date("2031-05-01"), to: new Date("2031-05-31") });
+    expect(after.details.revenue.otherBillLines - before.details.revenue.otherBillLines).toBe(1000);
+    expect(after.details.revenue.charges).toBe(before.details.revenue.charges);
     expect(after.revenue - before.revenue).toBe(1000);
     expect(generateDirectBillSchema.safeParse({ ...input, bucketHours: 0 }).success).toBe(false);
     expect(generateDirectBillSchema.safeParse({ ...input, bucketHours: 0, deductTransport: false }).success).toBe(true);

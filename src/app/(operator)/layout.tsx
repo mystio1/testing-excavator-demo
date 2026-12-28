@@ -21,13 +21,14 @@ import {
 } from "@/lib/operator-outbox";
 import { useLogout } from "@/lib/use-logout";
 import { SUPPORT_EMAIL, supportMailto } from "@/lib/support-contact";
+import { ToolsProvider } from "@/components/tools-context";
 import { ExcavatorLogo } from "@/components/excavator-logo";
 import { Button } from "@/components/ui/button";
 import { ThemeToggleButton } from "@/components/theme-toggle-button";
 import { OfflineProvider } from "./offline-provider";
 import { operatorFetcher } from "./operator-fetcher";
 
-type LayoutData = { operatorId: string; operatorName: string; frozen: boolean };
+type LayoutData = { operatorId: string; operatorName: string; frozen: boolean; tools?: string[] };
 
 const storedLang = () => (localStorage.getItem(OPERATOR_LANG_STORAGE_KEY) as OperatorLang | null) ?? "en";
 
@@ -74,7 +75,9 @@ export default function OperatorLayout({ children }: { children: React.ReactNode
 
   async function handleLogout() {
     const lang = snapshot?.home?.operatorLang ?? storedLang();
-    if (data && parseOutbox(readOutbox(data.operatorId)).length > 0 && !window.confirm(ot(lang, "offline.logoutConfirm"))) return;
+    // Always asked: the button sits beside the theme button, and one stray tap must not log them out.
+    const unsent = !!data && parseOutbox(readOutbox(data.operatorId)).length > 0;
+    if (!window.confirm(ot(lang, unsent ? "offline.logoutConfirm" : "logout.confirm"))) return;
     try {
       await logout();
     } catch (err) {
@@ -145,7 +148,7 @@ export default function OperatorLayout({ children }: { children: React.ReactNode
       <main className="flex-1 bg-background pb-8">
         <SWRConfig value={LIVE_REFRESH}>
           <OfflineProvider key={data.operatorId} operatorId={data.operatorId} offline={offline}>
-            {children}
+            <ToolsProvider tools={data.tools}>{children}</ToolsProvider>
           </OfflineProvider>
         </SWRConfig>
       </main>

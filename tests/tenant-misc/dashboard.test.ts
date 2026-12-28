@@ -284,18 +284,14 @@ describe("getProfitOverview", () => {
       data: { businessId: a.businessId, excavatorId: a.excavatorId, serviceDate: new Date(), hourMeterAtService: 11, cost: "0.20" },
     });
 
-    // Profit counts bill lines, not bill totals. These bills have no rows; a direct bill's work is its subtotal.
-    await db.bill.updateMany({ where: { businessId: { in: [a.businessId, b.businessId] } }, data: { isDirect: true } });
-
     const profit = await getProfitOverview(a.businessId);
-    expect(profit.revenue).toBe(110.6);
+    expect(profit.revenue).toBe(0); // bills without work
     expect(profit.expenses).toBe(0.3); // 0.10 + 0.20, not 0.30000000000000004
-    expect(profit.netProfit).toBe(110.3);
+    expect(profit.netProfit).toBe(-0.3);
     expect(profit.breakdown).toEqual([{ label: "Maintenance", amount: 0.3 }]);
 
-    // Tenant B has no service records and its own revenue.
+    // Tenant B has no service records.
     const other = await getProfitOverview(b.businessId);
-    expect(other.revenue).toBe(99999.99);
     expect(other.expenses).toBe(0);
   });
 });
@@ -391,7 +387,7 @@ describe("the date filter reaches every figure", () => {
     }
   });
 
-  it("revenue is hours x set rate + hire - diesel, and billing the work changes nothing", async () => {
+  it("revenue is hours x set rate + hire, diesel is only an expense, and billing the work changes nothing", async () => {
     const g = await createTenant("dash-revenue");
     try {
       const { businessId, excavatorId, customerId, siteId, operatorId } = g;
@@ -413,7 +409,7 @@ describe("the date filter reaches every figure", () => {
       const get = async () => (await getDashboardSummary(businessId, september)).cards;
       const chart = async () => (await getMonthlyRevenueTrend(businessId, september)).filter((p) => p.revenue).map((p) => p.revenue);
 
-      // No diesel price yet: nothing to subtract, and the screen is told so.
+      // No diesel price yet: it costs nothing, and the screen is told so.
       expect((await get()).revenueDetail).toMatchObject({ revenue: 7000, hours: 9, unpricedHours: 3, workValue: 7000, diesel: 0, uncostedLitres: 15.5 });
       // The hours without a rate are named: sites have none for Chaining, so Total does not warn about them.
       const site = (await db.site.findUniqueOrThrow({ where: { id: siteId } })).name;
@@ -424,38 +420,81 @@ describe("the date filter reaches every figure", () => {
       await db.site.update({ where: { id: siteId }, data: { breakerRate: null } });
       const missing = [expect.objectContaining({ date: day("2025-09-03"), hours: 2, tool: "Breaker", workType: "BREAKER" })];
       expect((await get()).totalAmountDetail).toMatchObject({ unpricedHours: 2, unpricedWork: missing });
-      expect((await getProfitOverview(businessId, september)).details.revenue).toMatchObject({ unpricedHours: 2, unpricedWork: missing });
+      expect((await getProfitOverview(businessId, september)).details.revenue).toMatchObject({
+        unpricedHours: 5, unpricedWork: [expect.objectContaining({ tool: "Chaining" }), ...missing],
+      });
       expect((await get()).revenueDetail.unpricedWork.map((w) => w.tool)).toEqual(["Chaining", "Breaker"]);
       await db.site.update({ where: { id: siteId }, data: { breakerRate: 1500 } });
       await db.business.update({ where: { id: businessId }, data: { dieselPricePerLitre: 90 } });
-      expect((await get()).revenueThisMonth).toBe(5605); // 4 x 1000 + 2 x 1500 - 15.5 x 90
-      expect(await chart()).toEqual([3100, 2505]);
+      expect((await get()).revenueThisMonth).toBe(7000); // 4 x 1000 + 2 x 1500, diesel not taken off
+      expect(await chart()).toEqual([4000, 3000]);
+      expect(await getProfitOverview(businessId, september)).toMatchObject({ revenue: 7000, expenses: 1395, netProfit: 5605 }); // 15.5 x 90
 
       // Billed at another amount, issued or not: still the same.
       const bill = await db.bill.create({
         data: { businessId, customerId, billNumber: "R-1", billType: "NON_GST", billDate: day("2025-09-05"), subtotal: 99, totalAmount: 99, letterhead: {},
           items: { create: { workSessionId: job.id, excavatorId, siteName: "S", fromDate: day("2025-09-02"), toDate: day("2025-09-03"), hours: 9, ratePerHour: 11, amount: 99 } } },
       });
-      expect((await get()).revenueThisMonth).toBe(5605);
+      expect((await get()).revenueThisMonth).toBe(7000);
       expect((await get()).totalAmountInRange).toBe(99);
       await db.bill.delete({ where: { id: bill.id } });
 
+      // A Direct bill and a Summary bill are for work never logged: both count, before GST, less discount.
+      // Drafts and cancelled bills do not.
+      const own = { businessId, customerId, billType: "GST", billDate: day("2025-09-06"), letterhead: {} };
+      await db.bill.create({ data: { ...own, billNumber: "D-1", isDirect: true, subtotal: 2000, transportCharges: 300, cgst: 207, sgst: 207, totalAmount: 2714 } });
+      await db.bill.create({
+        data: { ...own, billNumber: "S-1", subtotal: 500, discount: 50, totalAmount: 450,
+          items: { create: { excavatorId, siteName: "S", fromDate: day("2025-09-06"), toDate: day("2025-09-06"), hours: 1, ratePerHour: 500, amount: 500 } } },
+      });
+      await db.bill.create({ data: { ...own, billNumber: "D-2", isDirect: true, subtotal: 9000, totalAmount: 9000, lifecycle: "CANCELLED" } });
+      await db.bill.create({ data: { ...own, billNumber: "D-3", isDirect: true, subtotal: 9000, totalAmount: 9000, lifecycle: "DRAFT" } });
+      expect((await get()).revenueDetail).toMatchObject({ revenue: 9750, workValue: 7000, billLines: 2500, billCharges: 250 });
+      expect(await getProfitOverview(businessId, september)).toMatchObject({ revenue: 9750, details: { revenue: { otherBillLines: 2500, charges: 250 } } });
+      expect(await chart()).toEqual([4000, 3000, 2750]);
+      await db.bill.deleteMany({ where: { businessId } });
+
       // Recorded purchases replace litres x price, on the card and across the chart.
       await db.excavatorExpense.create({ data: { businessId, excavatorId, type: "DIESEL", amount: 1200, date: day("2025-09-10") } });
-      expect((await get()).revenueThisMonth).toBe(5800);
-      expect(await chart()).toEqual([4000, 3000, -1200]);
+      expect((await get()).revenueThisMonth).toBe(7000);
+      // Business Profit uses this same revenue, and takes the diesel off once, as an expense.
+      const profit = await getProfitOverview(businessId, september);
+      expect(profit).toMatchObject({ revenue: 7000, expenses: 1200, netProfit: 5800, breakdown: [{ label: "Diesel", amount: 1200 }], details: { revenue: { workValue: 7000, rental: 0 }, expenses: { diesel: 1200 } } });
+      expect(await chart()).toEqual([4000, 3000]);
 
       // On monthly hire the machine earns its rent, not hours x rate.
       await db.monthlyHire.create({ data: { businessId, excavatorId, rate: 30000, start: day("2025-09-01"), end: day("2025-09-30") } });
       const hired = (await get()).revenueDetail;
       expect(hired).toMatchObject({ hours: 0, hireHours: 9, unpricedHours: 0, workValue: 0, diesel: 1200 });
       expect(hired.rental).toBeGreaterThan(0);
-      expect(hired.revenue).toBe(hired.rental - 1200);
-      expect(hired.earned).toBe(hired.rental);
+      expect(hired.revenue).toBe(hired.rental);
       expect(hired.hires).toEqual([{ id: excavatorId, name: expect.any(String), rent: hired.rental }]);
     } finally {
       await db.bill.deleteMany({ where: { businessId: g.businessId } });
       await cleanupTenant(g.businessId);
+    }
+  });
+
+  it("top customers count work that is not billed yet, so nobody is missing before their first bill", async () => {
+    // September: a 500.50 bill, and 5 logged hours at 1000 without one.
+    const top = await getTopCustomersByRevenue(t.businessId, 5, range("2025-09-01", "2025-09-30"));
+    expect(top).toEqual([{ customerId: t.customerId, name: expect.any(String), revenue: 5500.5, received: 0, pending: 5500.5, unbilledHours: 5 }]);
+    // Hours only, on work without a rate: still listed.
+    await db.site.update({ where: { id: t.siteId }, data: { bucketRate: null } });
+    const unpriced = await getTopCustomersByRevenue(t.businessId, 5, range("2025-09-02", "2025-09-30"));
+    expect(unpriced).toMatchObject([{ revenue: 0, pending: 0, unbilledHours: 5 }]);
+    await db.site.update({ where: { id: t.siteId }, data: { bucketRate: 1000 } });
+    expect(await getTopCustomersByRevenue(t.businessId, 5, range("2025-07-01", "2025-07-31"))).toEqual([]);
+  });
+
+  it("the charts end today instead of dropping to zero on days that have not come", async () => {
+    const today = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+    const plus = (n: number) => new Date(Date.parse(today) + n * 86_400_000).toISOString().slice(0, 10);
+    for (const chart of [getMonthlyHoursTrend, getMonthlyRevenueTrend]) {
+      const points = await chart(t.businessId, range(plus(-2), plus(3)));
+      expect(points).toHaveLength(3);
+      expect(points[2].month).toBe(new Date(today).toLocaleDateString("en-IN", { timeZone: "UTC", day: "numeric", month: "short" }));
+      expect(await chart(t.businessId, range(plus(1), plus(3)))).toEqual([]);
     }
   });
 

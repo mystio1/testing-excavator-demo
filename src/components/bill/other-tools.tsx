@@ -2,6 +2,7 @@
 
 import { useId } from "react";
 import { Plus, Trash2 } from "lucide-react";
+import { useTools } from "@/components/tools-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MAX_OTHER_TOOLS, OTHER_TOOL_NAMES, type DirectTool } from "@/lib/direct-tools";
@@ -19,17 +20,19 @@ export const billedTools = (rows: OtherToolRow[]): DirectTool[] =>
 /** Tools other than Bucket and Breaker on a direct bill. */
 export function OtherToolsFields({ rows, onChange }: { rows: OtherToolRow[]; onChange: (rows: OtherToolRow[]) => void }) {
   const listId = useId();
+  const known = useTools();
+  const names = [...new Set([...OTHER_TOOL_NAMES, ...known.filter((t) => t !== "Bucket" && t !== "Breaker")])];
   const update = (key: number, patch: Partial<OtherToolRow>) =>
     onChange(rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   const add = () => {
-    const unused = OTHER_TOOL_NAMES.find((n) => !rows.some((r) => r.name.trim().toLowerCase() === n.toLowerCase()));
+    const unused = names.find((n) => !rows.some((r) => r.name.trim().toLowerCase() === n.toLowerCase()));
     onChange([...rows, { key: Math.max(0, ...rows.map((r) => r.key)) + 1, name: unused ?? "", hours: "", rate: "" }]);
   };
 
   return (
     <div className="flex flex-col gap-4">
       <datalist id={listId}>
-        {OTHER_TOOL_NAMES.map((n) => (
+        {names.map((n) => (
           <option key={n} value={n} />
         ))}
       </datalist>

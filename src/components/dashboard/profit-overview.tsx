@@ -24,7 +24,9 @@ export function ProfitOverview({
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-sm text-muted-foreground">Revenue − Expenses = Net Profit, for {periodLabel}.</p>
+      <p className="text-sm text-muted-foreground">
+        Revenue − Expenses = Net Profit, for {periodLabel}.
+      </p>
 
       {/* Explicit rows (not 3 independently-flowing cells) so the values
           always share one baseline — "Money Earned"/"Actual Profit" wrap to

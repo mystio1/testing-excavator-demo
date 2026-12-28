@@ -30,22 +30,19 @@ export function ProfitDetailButton({ profit, periodLabel }: { profit: Profit; pe
           <DialogTitle>Profit Calculation — {periodLabel}</DialogTitle>
         </DialogHeader>
 
-        <Section title="Revenue — what all machines earned">
-          <Line label={`Work done (${formatHours(r.workHours)})`} value={r.work} />
-          <Sub label="monthly hire" value={r.rental} />
-          <Sub label="already billed (bill amounts)" value={r.workBilled} />
-          <Sub label="not billed yet (hours × site rate)" value={r.workUnbilled} />
+        <Section title="Revenue — same as the Revenue card">
+          <Line label={`Work done, hours × set rate (${formatHours(r.workHours)})`} value={r.workValue} />
           <UnpricedWork hours={r.unpricedHours} entries={r.unpricedWork} />
-          {r.otherBillLines !== 0 && <Line label="Summary / Direct bill lines" value={r.otherBillLines} />}
+          <Line label="Monthly rent" value={r.rental} />
+          {r.otherBillLines !== 0 && <Line label="Direct and Summary bills" value={r.otherBillLines} />}
           {r.charges !== 0 && <Line label="Bill charges (transport, fuel, extra − discount)" value={r.charges} />}
-          <Total label="Total revenue" value={profit.revenue} tone="text-primary-text" />
+          <Total label="Total revenue" value={profit.revenue} tone={profit.revenue < 0 ? "text-destructive" : "text-primary-text"} />
           <Note>GST is not counted — it is collected for the government.</Note>
         </Section>
 
         <Section title="Expenses">
           <Line label="Operator salary" value={e.salary} />
           <Note>Monthly salary, counted for the days of each month inside the period.</Note>
-
           <Line label="Diesel" value={e.diesel} />
           {e.dieselMachines.map((m) => (
             <Sub
@@ -68,7 +65,6 @@ export function ProfitDetailButton({ profit, periodLabel }: { profit: Profit; pe
               </Link>.
             </Warn>
           )}
-
           <Line label="Maintenance" value={Math.round((e.service + e.repairs) * 100) / 100} />
           <Sub label="service records" value={e.service} />
           <Sub label="repairs, parts, tyres (Expenses)" value={e.repairs} />
@@ -90,7 +86,7 @@ export function ProfitDetailButton({ profit, periodLabel }: { profit: Profit; pe
         </Section>
 
         <p className="text-xs text-muted-foreground">
-          Record diesel bought, repairs and parts in{" "}
+          Record repairs, parts and other costs in{" "}
           <Link href="/expenses" className="font-semibold text-primary-text underline">
             Expenses
           </Link>

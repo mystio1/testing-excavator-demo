@@ -58,7 +58,7 @@ export function BillActions({
         )}
         <DownloadExcelButton className={ACTION_BUTTON} billId={bill.id} />
         {issued && pending > 0.01 && mobile && (
-          <WhatsAppButton label="Remind" className={ACTION_BUTTON} mobile={mobile} name={preview.customerName} pending={pending} />
+          <WhatsAppButton label="Remind" className={ACTION_BUTTON} mobile={mobile} name={preview.customerName} unpaid={{ amount: pending, billNumbers: [bill.billNumber], count: 1 }} />
         )}
         {issued && <CancelBillButton id={bill.id} version={bill.version} />}
         <Button type="button" variant="outline" className={DANGER} aria-label="Delete bill" onClick={onDelete}>

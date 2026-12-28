@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_SITE_TOOLS } from "@/lib/attachments";
 
 export const SITE_TYPES = ["CUSTOMER_SITE", "SELF_SITE"] as const;
 /** Stored values. ON_HOLD is shown as "Deactive" (the stored value is kept so existing sites keep
@@ -65,10 +66,28 @@ export const updateSiteSchema = z.object({
 });
 export type UpdateSiteInput = z.infer<typeof updateSiteSchema>;
 
-/** PATCH /api/sites/[id]/rates. `effectiveFrom` defaults to today. */
+const toolRatesField = z
+  .array(z.object({
+    name: z.string().trim().min(1, "Enter the tool name").max(40, "The tool name is too long"),
+    rate: rate.positive("Enter a rate for every tool"),
+  }))
+  .max(MAX_SITE_TOOLS, "Too many tools")
+  .superRefine((tools, ctx) => {
+    const seen = new Set<string>();
+    for (const { name } of tools) {
+      const key = name.toLowerCase();
+      if (["bucket", "breaker", "brekar"].includes(key)) ctx.addIssue({ code: "custom", message: `${name} has its own rate box` });
+      else if (seen.has(key)) ctx.addIssue({ code: "custom", message: `${name} is added twice` });
+      seen.add(key);
+    }
+  });
+
+/** PATCH /api/sites/[id]/rates. `effectiveFrom` defaults to today. `toolRates` is the full list of the
+ * other tools; left out (older apps) = no change to them. */
 export const updateSiteRatesSchema = z.object({
   bucketRate: rate.nullable(),
   breakerRate: rate.nullable(),
+  toolRates: toolRatesField.optional(),
   effectiveFrom: optionalDate,
   expectedVersion: z.number().int().min(0).nullish(),
 });

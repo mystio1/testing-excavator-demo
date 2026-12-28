@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Line, Note, Section, Sub, Total, Warn } from "@/components/dashboard/profit-detail-button";
+import { Line, Note, Section, Sub, Total } from "@/components/dashboard/profit-detail-button";
 import { UnpricedWork } from "@/components/dashboard/unpriced-work";
 import { formatCurrency } from "@/lib/utils/currency";
 import { formatHours } from "@/lib/utils/hours";
@@ -94,7 +94,7 @@ export function TotalDetailButton({
   );
 }
 
-/** What the Revenue card is made of: hours x set rate, plus monthly hire, minus diesel. */
+/** What the Revenue card is made of: hours x set rate, plus monthly hire, plus Direct and Summary bills. */
 export function RevenueDetailButton({ name, detail: d, periodLabel }: { name: string; detail: RevenueDetail; periodLabel: string }) {
   return (
     <DetailDialog name={name} periodLabel={periodLabel}>
@@ -112,37 +112,21 @@ export function RevenueDetailButton({ name, detail: d, periodLabel }: { name: st
             <Sub key={h.id} label={h.name} value={h.rent} />
           ))}
           <Line label={d.hireHours > 0 ? `Monthly rent (${formatHours(d.hireHours)} worked)` : "Monthly rent"} value={d.rental} />
-          <Total label="Total earned (work + monthly rent)" value={d.earned} tone="text-primary-text" />
         </Section>
       )}
 
-      <Section title="Diesel">
-        {d.machines.filter((m) => m.litres > 0 || m.diesel > 0).map((m) => (
-          <Sub
-            key={m.id}
-            label={
-              m.fromPurchases
-                ? `${m.name}: diesel purchases recorded`
-                : d.dieselPricePerLitre == null
-                  ? `${m.name}: ${m.litres} L — no diesel price`
-                  : `${m.name}: ${m.litres} L × ${formatCurrency(d.dieselPricePerLitre)}`
-            }
-            value={m.diesel}
-          />
-        ))}
-        <Line label="− Diesel" value={-d.diesel} />
-        {d.uncostedLitres > 0 && (
-          <Warn>
-            {d.uncostedLitres} L of diesel is not subtracted because no diesel price is set.{" "}
-            <Link href="/settings" className="font-semibold underline">
-              Set it in Settings
-            </Link>.
-          </Warn>
-        )}
+      <Section title="Total">
+        <Line label="Work done" value={d.workValue} />
+        {d.rental !== 0 && <Line label="Monthly rent" value={d.rental} />}
+        {d.billLines !== 0 && <Line label="Direct and Summary bills" value={d.billLines} />}
+        {d.billCharges !== 0 && <Line label="Bill charges (transport, fuel, extra − discount)" value={d.billCharges} />}
         <Total label={name} value={d.revenue} tone={d.revenue < 0 ? "text-destructive" : "text-working"} />
       </Section>
 
-      <Note>Counts all approved work on the day it was done, billed or not. Bills, GST and payments do not change it.</Note>
+      <Note>
+        Approved work counts on the day it was done, billed or not. Direct and Summary bills count by bill date. GST is not
+        counted, and expenses such as diesel are taken off in Business Profit.
+      </Note>
     </DetailDialog>
   );
 }
@@ -152,12 +136,15 @@ export function CollectionDetailButton({
   customers,
   received,
   remaining,
+  unbilled,
   periodLabel,
 }: {
   /** Every customer with a bill in these dates, fully paid ones too. */
   customers: PaymentCollectionCustomer[];
   received: number;
   remaining: number;
+  /** Work and monthly rent without a bill yet, which no customer above shows. */
+  unbilled: number;
   periodLabel: string;
 }) {
   const rows = [...customers].sort((a, b) => b.pending - a.pending || a.name.localeCompare(b.name));
@@ -192,6 +179,7 @@ export function CollectionDetailButton({
           </tfoot>
         </table>
       )}
+      {unbilled > 0 && <Note>This list is from bills. Another {formatCurrency(unbilled)} of work and monthly rent is not billed yet.</Note>}
     </DetailDialog>
   );
 }

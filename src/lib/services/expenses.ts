@@ -9,7 +9,7 @@ import type { CreateExpenseInput, ExpenseListQuery } from "@/lib/validation/expe
 /**
  * Money actually spent on a machine: diesel bought, repairs, parts, tyres, transport, other.
  * Business Profit Overview counts these as expenses; a machine's recorded DIESEL purchases
- * replace "litres x diesel price" for that machine in the period (see getProfitOverview).
+ * replace "litres x diesel price" for that machine in the period (see revenueIn in dashboard.ts).
  */
 
 export async function listExpenses(businessId: string, q: ExpenseListQuery = {}) {
