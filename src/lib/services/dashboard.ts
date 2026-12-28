@@ -3,9 +3,10 @@ import { db } from "@/lib/db";
 import { dec, round2, sum, toNumber } from "@/lib/money";
 import { LIVE_BILL } from "@/lib/services/billLifecycle";
 import { billTotalsByCustomer } from "@/lib/services/financials";
-import { getDieselLitresByMachine, getSiteTotals, getUnpricedWork, getWorkAtSetRates, getWorkTotals } from "@/lib/services/siteAnalysis";
+import { getSiteTotals, getUnbilledWorkByCustomer, getUnpricedWork, getWorkAtSetRates, getWorkTotals } from "@/lib/services/siteAnalysis";
 import { computeServiceStatus, latestBasic } from "@/lib/services/serviceStatus";
 import { getSalaryCostsForMonth, getTotalSalaryDue } from "@/lib/services/salary";
+import { businessDay } from "@/lib/monthly";
 import { currentMonthRange } from "@/lib/utils/dates";
 
 const TREND_MONTHS = 6;
@@ -332,6 +333,14 @@ function chartPoints({ from, to }: DashboardRange) {
 }
 const inPoint = (at: Date, p: DashboardRange) => at >= p.from && at <= p.to;
 
+/** The chart values without the days that have not come yet, so a line ends today instead of dropping to
+ * zero. A later day that does have a value stays, so the chart still adds up to its card. */
+function untilToday(range: DashboardRange, valueOf: (p: DashboardRange) => number) {
+  const today = Date.parse(businessDay());
+  const points = chartPoints(range).map((p) => ({ label: p.label, future: p.from.getTime() > today, value: valueOf(p) }));
+  return points.slice(0, points.findLastIndex((p) => !p.future || p.value !== 0) + 1);
+}
+
 /** Calendar day, with the time dropped — month buckets are day-based. */
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 
@@ -347,7 +356,7 @@ function getTrendMonths() {
 export async function getMonthlyHoursTrend(businessId: string, range?: DashboardRange) {
   if (range) {
     const entries = await getDayHours(businessId, range);
-    return chartPoints(range).map((p) => ({ month: p.label, hours: totalHours(entries.filter((e) => inPoint(e.at, p))) }));
+    return untilToday(range, (p) => totalHours(entries.filter((e) => inPoint(e.at, p)))).map((p) => ({ month: p.label, hours: p.value }));
   }
   const months = getTrendMonths();
   const rangeStart = new Date(months[0].year, months[0].month, 1);
@@ -400,7 +409,7 @@ export async function getMonthlyHoursTrend(businessId: string, range?: Dashboard
   });
 }
 
-/** What the Revenue card and chart are worked out from, for the whole window. */
+/** What the Revenue card, its chart and Business Profit are worked out from, for the whole window. */
 async function loadRevenue(businessId: string, { from, to }: DashboardRange) {
   const [work, purchases, hires, business, machines] = await Promise.all([
     getWorkAtSetRates(businessId, from, to),
@@ -417,8 +426,7 @@ async function loadRevenue(businessId: string, { from, to }: DashboardRange) {
 
 /**
  * REVENUE = hours worked x the site's set rate + monthly hire - diesel. Bills play no part.
- * Diesel is costed per machine as in getProfitOverview: its recorded diesel purchases when there are
- * any, otherwise its litres x the diesel price from Settings. `period` is where that choice is made:
+ * Diesel is costed per machine: its recorded diesel purchases when there are any, otherwise its litres x the diesel price from Settings. `period` is where that choice is made:
  * a chart passes its whole range, so that its points add up to the card.
  */
 function revenueIn(data: Awaited<ReturnType<typeof loadRevenue>>, window: DashboardRange, period = window) {
@@ -471,7 +479,7 @@ function revenueIn(data: Awaited<ReturnType<typeof loadRevenue>>, window: Dashbo
 export async function getMonthlyRevenueTrend(businessId: string, range?: DashboardRange) {
   if (range) {
     const data = await loadRevenue(businessId, range);
-    return chartPoints(range).map((p) => ({ month: p.label, revenue: revenueIn(data, p, range).revenue }));
+    return untilToday(range, (p) => revenueIn(data, p, range).revenue).map((p) => ({ month: p.label, revenue: p.value }));
   }
   const months = getTrendMonths().map((m) => {
     const { start, end } = currentMonthRange(new Date(m.year, m.month, 1));
@@ -1001,19 +1009,31 @@ export async function getOverduePayments(businessId: string, limit = 5) {
   }));
 }
 
-/** "Top Customers": ranked by all-time revenue, with how much of that is
- * still outstanding. */
+/** "Top Customers": ranked by their bills plus their work not billed yet (at site rates), with how much
+ * of that is still to collect. Bills alone would hide a customer until the first bill is made. With a
+ * range, bills count by bill date and work by work date, like Total Amount. Customers whose work has no
+ * value (no rate, or a machine on monthly rent) come last, by hours. */
 export async function getTopCustomersByRevenue(businessId: string, limit = 5, range?: DashboardRange) {
   const perCustomer = range ? await billTotalsByCustomerInRange(businessId, range) : await billTotalsByCustomer(businessId);
 
-  const top = perCustomer
-    .map((c) => ({
-      customerId: c.customerId,
-      revenue: round2(c._sum.totalAmount).toNumber(),
-      received: round2(c._sum.paidAmount).toNumber(),
-      pending: round2(dec(c._sum.totalAmount).minus(dec(c._sum.paidAmount))).toNumber(),
-    }))
-    .sort((a, b) => b.revenue - a.revenue || a.customerId.localeCompare(b.customerId))
+  const work = await getUnbilledWorkByCustomer(businessId, range);
+  const bills = new Map(perCustomer.map((c) => [c.customerId, c._sum]));
+
+  const top = [...new Set([...bills.keys(), ...work.keys()])]
+    .map((customerId) => {
+      const { amount = dec(0), hours = 0 } = work.get(customerId) ?? {};
+      const received = dec(bills.get(customerId)?.paidAmount);
+      const revenue = dec(bills.get(customerId)?.totalAmount).plus(amount);
+      return {
+        customerId,
+        revenue: round2(revenue).toNumber(),
+        received: round2(received).toNumber(),
+        pending: round2(revenue.minus(received)).toNumber(),
+        unbilledHours: hours,
+      };
+    })
+    .filter((c) => c.revenue > 0 || c.unbilledHours > 0)
+    .sort((a, b) => b.revenue - a.revenue || b.unbilledHours - a.unbilledHours || a.customerId.localeCompare(b.customerId))
     .slice(0, limit);
   if (top.length === 0) return [];
 
@@ -1029,34 +1049,29 @@ export async function getTopCustomersByRevenue(businessId: string, limit = 5, ra
     revenue: t.revenue,
     received: t.received,
     pending: t.pending,
+    unbilledHours: t.unbilledHours,
   }));
 }
 
 /**
  * "Business Profit Overview" for the range (default: this calendar month).
  *
- * REVENUE = what every machine earned, valued exactly as Site Analysis values it:
- *   - work done in the period: billed work at its share of the bill, unbilled work at the site's
- *     rate in force on the work date (work at a site with no rate counts 0 and is reported);
- *   - bill lines not tied to logged work (Summary-bill rows, Direct bills), by bill date;
- *   - bill-level charges (transport, fuel, extra, bucket/breaker charge, minus discount), by bill date.
- *   GST is left out: it is collected for the government, not earned.
+ * REVENUE = the Revenue card, to the paisa (see revenueIn): hours x set rate + monthly rent - diesel.
+ *   Diesel is taken off there, so it is not an expense again here.
  * EXPENSES = operator salary (monthly cost prorated by days, never for days after today)
  *          + maintenance (service records' cost + Repair / Service / Parts / Tyres expenses)
- *          + diesel, per machine: the diesel purchases recorded for it in the period when there are
- *            any, otherwise the litres recorded on its work x the diesel price from Settings
  *          + other recorded expenses (Transport / Other).
  * ACTUAL PROFIT = REVENUE - EXPENSES.
- * Diesel a customer supplied is not deducted from revenue here (revenue is the work's value) and
- * its litres are costed like any other — the two cancel to the same profit as netting it off the bill.
+ * Bills do not change it: a Direct or Summary bill is often for work that is in the daily log too, and
+ * would count twice. What such bills and bill charges add up to is given apart, in `notCounted`.
  */
 export async function getProfitOverview(businessId: string, range?: DashboardRange) {
   const { from: start, to: end } = resolveRange(range);
   const inRange = { gte: start, lte: end };
 
-  const [work, unlinkedItems, directBills, billCharges, serviceAgg, expenses, litresByMachine, business, excavators, salaryCostRaw] =
+  const [earned, unlinkedItems, directBills, billCharges, serviceAgg, expenses, salaryCostRaw] =
     await Promise.all([
-      getWorkTotals(businessId, start, end),
+      loadRevenue(businessId, { from: start, to: end }).then((d) => revenueIn(d, { from: start, to: end })),
       db.billItem.aggregate({
         where: { workSessionId: null, bill: { businessId, ...LIVE_BILL, isDirect: false, billDate: inRange } },
         _sum: { amount: true },
@@ -1077,19 +1092,15 @@ export async function getProfitOverview(businessId: string, range?: DashboardRan
       }),
       db.serviceRecord.aggregate({ where: { businessId, serviceDate: inRange }, _sum: { cost: true } }),
       db.excavatorExpense.groupBy({
-        by: ["excavatorId", "type"],
+        by: ["type"],
         where: { businessId, date: inRange },
         _sum: { amount: true },
       }),
-      getDieselLitresByMachine(businessId, start, end),
-      db.business.findUniqueOrThrow({ where: { id: businessId }, select: { dieselPricePerLitre: true } }),
-      db.excavator.findMany({ where: { businessId }, select: { id: true, name: true, machineNumber: true } }),
       range ? salaryCostForRange(businessId, range) : salaryCostForMonth(businessId, start.getFullYear(), start.getMonth()),
     ]);
 
   // ---- revenue ----
-  const rental = hireTotal(await hiresFor(businessId), start, end);
-  const workRevenue = round2(dec(work.revenue).plus(rental));
+  const revenue = dec(earned.revenue);
   const otherBillLines = round2(sum([unlinkedItems._sum.amount, directBills._sum.subtotal, ...billCharges.map((c) => c._sum.customTotal)]));
   // A charge deducted from its bill is not income (nor does it lower the work's value, like customer diesel).
   const charges = round2(
@@ -1105,8 +1116,6 @@ export async function getProfitOverview(businessId: string, range?: DashboardRan
       ),
     ),
   );
-  const revenue = round2(sum([workRevenue, otherBillLines, charges]));
-
   // ---- expenses ----
   const salaryCost = round2(salaryCostRaw);
   const typeSum = (types: string[]) =>
@@ -1116,32 +1125,7 @@ export async function getProfitOverview(businessId: string, range?: DashboardRan
   const maintenanceCost = round2(serviceCost.plus(repairCost));
   const otherCost = round2(typeSum(["TRANSPORT", "OTHER"]));
 
-  const price = business.dieselPricePerLitre == null ? null : dec(business.dieselPricePerLitre);
-  const purchasedBy = new Map<string, ReturnType<typeof dec>>();
-  for (const e of expenses) {
-    if (e.type !== "DIESEL") continue;
-    purchasedBy.set(e.excavatorId, (purchasedBy.get(e.excavatorId) ?? dec(0)).plus(dec(e._sum.amount)));
-  }
-  const dieselMachines = excavators
-    .map((m) => {
-      const litres = litresByMachine.get(m.id) ?? 0;
-      const purchased = purchasedBy.get(m.id);
-      const method: "purchases" | "litres" | "no-price" | "none" = purchased
-        ? "purchases"
-        : litres > 0
-          ? price
-            ? "litres"
-            : "no-price"
-          : "none";
-      const cost =
-        method === "purchases" ? round2(purchased!) : method === "litres" ? round2(dec(litres).times(price!)) : dec(0);
-      return { id: m.id, name: m.name, machineNumber: m.machineNumber, litres, method, cost: cost.toNumber() };
-    })
-    .filter((m) => m.method !== "none");
-  const dieselCost = round2(sum(dieselMachines.map((m) => m.cost)));
-  const uncostedLitres = Math.round(dieselMachines.filter((m) => m.method === "no-price").reduce((a, m) => a + m.litres, 0) * 100) / 100;
-
-  const expensesTotal = round2(sum([salaryCost, maintenanceCost, dieselCost, otherCost]));
+  const expensesTotal = round2(sum([salaryCost, maintenanceCost, otherCost]));
   const netProfit = round2(revenue.minus(expensesTotal));
   // A percentage, not money: computed from the exact 2-dp figures, rounded to 1 dp.
   const profitMarginPct = revenue.gt(0) ? Math.round((netProfit.toNumber() / revenue.toNumber()) * 1000) / 10 : 0;
@@ -1153,7 +1137,6 @@ export async function getProfitOverview(businessId: string, range?: DashboardRan
     profitMarginPct,
     breakdown: [
       { label: "Operator Salary", amount: salaryCost.toNumber() },
-      { label: "Diesel", amount: dieselCost.toNumber() },
       { label: "Maintenance", amount: maintenanceCost.toNumber() },
       { label: "Other Expenses", amount: otherCost.toNumber() },
     ].filter((b) => b.amount > 0),
@@ -1162,24 +1145,32 @@ export async function getProfitOverview(businessId: string, range?: DashboardRan
       from: start.toISOString().slice(0, 10),
       to: end.toISOString().slice(0, 10),
       revenue: {
-        work: workRevenue.toNumber(),
-        rental,
-        workBilled: round2(work.billedRevenue).toNumber(),
-        workUnbilled: round2(work.unbilledRevenue).toNumber(),
-        workHours: work.hours,
-        unpricedHours: work.unpricedHours,
-        unpricedWork: work.unpricedHours > 0 ? await getUnpricedWork(businessId, start, end, false) : [],
-        otherBillLines: otherBillLines.toNumber(),
-        charges: charges.toNumber(),
+        // workValue + rental - diesel = revenue.
+        workValue: earned.workValue,
+        rental: earned.rental,
+        diesel: earned.diesel,
+        uncostedLitres: earned.uncostedLitres,
+        workHours: earned.hours,
+        unpricedHours: earned.unpricedHours,
+        unpricedWork: earned.unpricedHours > 0 ? await getUnpricedWork(businessId, start, end, true) : [],
+        // For older apps, whose Detail adds up these four.
+        work: earned.revenue,
+        workBilled: 0,
+        workUnbilled: earned.workValue,
+        otherBillLines: 0,
+        charges: 0,
       },
+      /** Bill money that is not tied to logged work, so not part of the profit. */
+      notCounted: { billLines: otherBillLines.toNumber(), charges: charges.toNumber() },
       expenses: {
         salary: salaryCost.toNumber(),
         service: serviceCost.toNumber(),
         repairs: repairCost.toNumber(),
-        diesel: dieselCost.toNumber(),
-        dieselPricePerLitre: price?.toNumber() ?? null,
-        uncostedLitres,
-        dieselMachines,
+        // Already off the revenue. Older apps list these as an expense.
+        diesel: 0,
+        dieselPricePerLitre: earned.dieselPricePerLitre,
+        uncostedLitres: earned.uncostedLitres,
+        dieselMachines: [],
         other: otherCost.toNumber(),
       },
     },

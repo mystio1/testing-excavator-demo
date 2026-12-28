@@ -1,5 +1,6 @@
 import { requireBusinessApi } from "@/lib/api-auth";
 import { getAlerts } from "@/lib/services/dashboard";
+import { listTools } from "@/lib/services/sites";
 import { db } from "@/lib/db";
 import { json, withApi } from "@/lib/with-api";
 
@@ -12,7 +13,8 @@ export const GET = withApi("layout.get", async () => {
   if (auth.error) return auth.error;
   const { businessName, ownerName, businessId, businessFrozen, userId } = auth.session;
 
-  const [alerts, user, business] = await Promise.all([
+  const [tools, alerts, user, business] = await Promise.all([
+    listTools(businessId),
     businessFrozen ? Promise.resolve([]) : getAlerts(businessId),
     db.user.findFirst({ where: { id: userId, businessId }, select: { appPinHash: true } }),
     // The assistant's switch travels with the shell the panel is mounted in,
@@ -29,6 +31,8 @@ export const GET = withApi("layout.get", async () => {
     businessCode: business?.code ?? null,
     ownerPhone: business?.phone ?? null,
     alerts,
+    /** What the tool pickers offer. */
+    tools,
     frozen: businessFrozen,
     hasPin: !!user?.appPinHash,
     assistantEnabled: business?.assistantEnabled ?? false,

@@ -27,6 +27,7 @@ type Session = {
   siteName: string;
   bucketRate: number;
   breakerRate: number;
+  toolRates?: Record<string, number>;
   attachment: string | null;
   startDate: string;
   endDate: string;

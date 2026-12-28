@@ -10,11 +10,16 @@ export default function Home() {
   const router = useRouter();
 
   useEffect(() => {
-    // Same session check (auth)/layout.tsx uses — role-gated (OWNER only),
-    // so an operator session correctly falls through to /login here rather
-    // than bouncing off /dashboard first, same as visiting "/" signed out.
+    // Same session check (auth)/layout.tsx uses — role-gated (OWNER only). The app opens
+    // here, so a signed-in operator (401 from the owner check) goes on to their own page
+    // instead of being shown a login screen while still logged in.
     apiFetch("/api/layout")
       .then(() => router.replace("/dashboard"))
+      .catch(async (err) => {
+        if (!(err instanceof ApiError && err.status === 401)) throw err;
+        await apiFetch("/api/operator/layout");
+        router.replace("/operator");
+      })
       .catch((err) => {
         // Only a signed-in operator has a saved screen: they can go on working without a network.
         router.replace(isOffline(err) && parseSnapshot(readSnapshot()) ? "/operator" : "/login");
@@ -22,7 +27,6 @@ export default function Home() {
           console.error("Session check failed:", err);
         }
       });
-
   }, [router]);
 
   return (

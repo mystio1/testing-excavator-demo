@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuditActor } from "@/lib/audit";
 import { db } from "@/lib/db";
+import { listTools, toolProblem, updateSiteRates } from "@/lib/services/sites";
 import { TOOL_REQUIRED_MESSAGE } from "@/lib/attachments";
 import { assignOperator } from "@/lib/services/operatorAssignments";
 import {
@@ -112,7 +113,6 @@ describe("R1: the tool is compulsory for operators, optional for admins", () => 
 
     expect(messages(startOperatorWorkSchema.safeParse(startBody))).toContain(TOOL_REQUIRED_MESSAGE);
     expect(messages(startOperatorWorkSchema.safeParse({ ...startBody, attachment: "" }))).toContain(TOOL_REQUIRED_MESSAGE);
-    expect(messages(startOperatorWorkSchema.safeParse({ ...startBody, attachment: "Shovel" }))).toContain(TOOL_REQUIRED_MESSAGE);
     expect(startOperatorWorkSchema.safeParse({ ...startBody, attachment: "Breaker" }).success).toBe(true);
 
     expect(messages(editOperatorWorkRequestSchema.safeParse({ requestId: "r", startHourMeter: 1 }))).toContain(TOOL_REQUIRED_MESSAGE);
@@ -130,7 +130,24 @@ describe("R1: the tool is compulsory for operators, optional for admins", () => 
 
     // End: the tool is optional in the body (required only when none was recorded).
     expect(endOperatorWorkSchema.safeParse({ requestId: "r", endHourMeter: 5 }).success).toBe(true);
-    expect(messages(endOperatorWorkSchema.safeParse({ requestId: "r", endHourMeter: 5, attachment: "x" }))).toContain(TOOL_REQUIRED_MESSAGE);
+    expect(messages(endOperatorWorkSchema.safeParse({ requestId: "r", endHourMeter: 5, attachment: "" }))).toContain(TOOL_REQUIRED_MESSAGE);
+  });
+
+  it("operators can use a tool added to a site's rates, and no other unknown one", async () => {
+    const t = await newTenant("own-tool");
+    await assign(t);
+    const start = (tenant: typeof t) =>
+      startOperatorWork(tenant.businessId, tenant.operatorId, operatorActor(tenant), { startHourMeter: 0, startDate: "2026-08-02", attachment: "Rock Cutter" });
+    await db.excavator.update({ where: { id: t.excavatorId }, data: { currentHourMeter: 0, startingHourMeter: 0 } });
+    expect(await start(t)).toMatchObject({ code: "VALIDATION_FAILED", error: TOOL_REQUIRED_MESSAGE });
+    ok(await updateSiteRates(t.businessId, t.actor, t.siteId, { bucketRate: null, breakerRate: null, toolRates: [{ name: "Rock Cutter", rate: 900 }] }));
+    expect(await listTools(t.businessId)).toEqual(["Bucket", "Breaker", "Chaining", "Rock Cutter"]);
+    expect(ok(await start(t)).request.attachment).toBe("Rock Cutter");
+    // Removed since: not offered any more, but work sent late from a phone still goes in.
+    ok(await updateSiteRates(t.businessId, t.actor, t.siteId, { bucketRate: null, breakerRate: null, toolRates: [] }));
+    expect(await listTools(t.businessId)).toEqual(["Bucket", "Breaker", "Chaining"]);
+    expect(await db.$transaction((tx) => toolProblem(tx, t.businessId, "rock cutter"))).toBeNull();
+    expect(await db.$transaction((tx) => toolProblem(tx, t.businessId, "Shovel"))).toMatchObject({ code: "VALIDATION_FAILED" });
   });
 
   it("operator routes answer 422 with the message when no tool is chosen", async () => {
@@ -315,7 +332,7 @@ describe("R3: diesel only", () => {
     expect(dieselOnlySchema.safeParse({ dieselLiters: 5, date: future }).success).toBe(false);
     expect(dieselOnlySchema.safeParse({ dieselLiters: 5, date: "2026-10-01" }).success).toBe(true);
     expect(dieselOnlySchema.safeParse({ dieselLiters: 5, date: "2026-10-01", attachment: "Breaker", notes: "n" }).success).toBe(true);
-    expect(dieselOnlySchema.safeParse({ dieselLiters: 5, date: "2026-10-01", attachment: "Spade" }).success).toBe(false);
+    expect(dieselOnlySchema.safeParse({ dieselLiters: 5, date: "2026-10-01", attachment: "" }).success).toBe(false);
   });
 
   it("a machine with no work at all: a clear 4xx, nothing written", async () => {

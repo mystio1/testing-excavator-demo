@@ -68,7 +68,8 @@ test("the Home date filter changes everything below it", async ({ page, yard }) 
     await page.keyboard.press("Escape");
     await expect(detail).toHaveCount(0);
 
-    await expect(page.getByText("Bills dated 1 Sep 25 – 30 Sep 25")).toBeVisible();
+    await expect(page.getByText("Share of the Total Amount, 1 Sep 25 – 30 Sep 25")).toBeVisible();
+    await expect(chart.locator(".recharts-surface").first()).toContainText("₹");
     await page.getByRole("button", { name: "Collection Summary detail" }).click();
     await expect(detail.getByRole("row", { name: /Shree Constructions/ })).toHaveText(/Shree Constructions.*₹0₹4,321/);
     await expect(detail.getByRole("columnheader")).toHaveText(["Name", "Received", "Remaining"]);
@@ -86,4 +87,29 @@ test("the Home date filter changes everything below it", async ({ page, yard }) 
   } finally {
     await withDb((c) => c.query(`DELETE FROM "Bill" WHERE "businessId" = $1`, [id]));
   }
+});
+
+test("a tool added to a site's rates can be chosen for work", async ({ page, yard }) => {
+  await page.setViewportSize({ width: 360, height: 760 });
+  await signIn(page, yard);
+  const siteId = `site-${yard.businessId}`;
+  await withDb((c) => c.query(`INSERT INTO "Site" ("id","businessId","name","customerId","bucketRate") VALUES ($1,$2,'Tool Site',$3,1200)`, [siteId, yard.businessId, yard.customerId]));
+  await page.goto(`/site-analysis/detail?id=${siteId}`);
+  await page.getByRole("button", { name: "Add Tool" }).click();
+  const tool = page.getByLabel("Tool Name");
+  await expect(tool).toBeFocused();
+  const box = await tool.boundingBox();
+  expect(box!.y + box!.height).toBeLessThan(680); // above the phone's bottom bar
+  await tool.fill("Rock Cutter");
+  await page.getByLabel("Rate of Rock Cutter (₹/hour)").fill("2100");
+  await page.screenshot({ path: test.info().outputPath("add-tool.png") });
+  await page.getByRole("button", { name: "Save Rates" }).click();
+  await expect(page.getByText("Rock Cutter Rate", { exact: true })).toBeVisible();
+  await expect(page.getByText("₹2,100/hour")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await page.screenshot({ path: test.info().outputPath("rates.png") });
+  await page.goto(`/excavators/detail?id=${yard.machineId}`);
+  await page.getByRole("button", { name: "Start New Work" }).click();
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Rock Cutter" })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("picker.png") });
 });

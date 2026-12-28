@@ -4,6 +4,7 @@ import { recordAudit, type AuditActor } from "@/lib/audit";
 import { withTx, type Tx } from "@/lib/tx";
 import { calcHoursFromMeter } from "@/lib/utils/hours";
 import { TOOL_REQUIRED_MESSAGE } from "@/lib/attachments";
+import { toolProblem } from "@/lib/services/sites";
 import { hasNewerWork, lockOwnedExcavator, MOVED_MACHINE_MESSAGE, mustFollow, nextJobReading } from "@/lib/services/workSessions";
 import type {
   ApproveWorkRequestInput,
@@ -86,6 +87,8 @@ export async function startOperatorWork(
     if (activeSession) {
       return fail("CONFLICT", "Your admin has already started a job on this machine.");
     }
+    const unknownTool = await toolProblem(tx, businessId, input.attachment);
+    if (unknownTool) return unknownTool;
 
     const startHourMeter = r2(input.startHourMeter);
     const expected = await nextJobReading(tx, businessId, excavator);
@@ -162,6 +165,8 @@ export async function endOperatorWork(
     }
     const attachment = input.attachment ?? request.attachment;
     if (!attachment) return fail("VALIDATION_FAILED", TOOL_REQUIRED_MESSAGE);
+    const unknownTool = await toolProblem(tx, businessId, input.attachment);
+    if (unknownTool) return unknownTool;
 
     // Work end date: defaults to the work date; never before it.
     const endDate = input.endDate ? workDay(input.endDate) : request.startDate;
@@ -264,6 +269,8 @@ export async function editOperatorWorkRequest(
     if (r2(input.startHourMeter) !== startHourMeter) {
       return fail("VALIDATION_FAILED", "The starting reading can't be changed. Ask your admin to correct it.");
     }
+    const unknownTool = await toolProblem(tx, businessId, input.attachment);
+    if (unknownTool) return unknownTool;
     // Work dates are only touched when sent (older clients omit them).
     const startDate = input.startDate ? workDay(input.startDate) : request.startDate;
     const sharedFields = {
@@ -451,6 +458,8 @@ export async function approveWorkRequest(
     const request = await tx.operatorWorkRequest.findFirst({ where: { id: input.requestId, businessId } });
     if (!request) return fail("NOT_FOUND", "Request not found or already reviewed");
     if (request.status !== "PENDING") return fail("CONFLICT", "Request not found or already reviewed");
+    const unknownTool = await toolProblem(tx, businessId, input.attachment);
+    if (unknownTool) return unknownTool;
 
     let customerId = input.customerId;
     let createdCustomerId: string | null = null;

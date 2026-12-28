@@ -7,8 +7,8 @@ import { LEGACY_LIMIT, pageArgs, toPage, type PageParams } from "@/lib/paginatio
 import { lastReadingFor } from "@/lib/last-reading";
 import { isStale, resourceModified, withTx, type Tx } from "@/lib/tx";
 import { calcHoursFromClock, calcHoursFromMeter } from "@/lib/utils/hours";
-import { findOrCreateSite } from "@/lib/services/sites";
-import { ATTACHMENT_VALUES, TOOL_REQUIRED_MESSAGE } from "@/lib/attachments";
+import { findOrCreateSite, toolProblem } from "@/lib/services/sites";
+import { TOOL_REQUIRED_MESSAGE } from "@/lib/attachments";
 import type {
   DailyLogInput,
   DieselOnlyInput,
@@ -531,9 +531,9 @@ export async function submitDailyLog(operatorId: string, input: DailyLogInput, o
     if (!session) return fail("NOT_FOUND", "No active job found for your assigned machine");
 
     // The tool is compulsory on the operator path (admin add/edit stays optional).
-    if (!input.attachment || !(ATTACHMENT_VALUES as readonly string[]).includes(input.attachment)) {
-      return fail("VALIDATION_FAILED", TOOL_REQUIRED_MESSAGE);
-    }
+    if (!input.attachment) return fail("VALIDATION_FAILED", TOOL_REQUIRED_MESSAGE);
+    const unknownTool = await toolProblem(tx, businessId, input.attachment);
+    if (unknownTool) return unknownTool;
 
     if (await hasDuplicateLog(tx, session.id, input.date)) {
       return fail("CONFLICT", "A reading for this date is already submitted");
@@ -611,6 +611,8 @@ export async function submitDieselOnly(operatorId: string, input: DieselOnlyInpu
         orderBy: [{ startDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       }));
     if (!session) return fail("NOT_FOUND", "No previous work found for this machine");
+    const unknownTool = await toolProblem(tx, businessId, input.attachment);
+    if (unknownTool) return unknownTool;
 
     if (!(await lockOwnedSession(tx, businessId, session.id))) {
       return fail("NOT_FOUND", "No previous work found for this machine");

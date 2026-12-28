@@ -76,6 +76,7 @@ export function SiteReport({
             ["Status", site.status],
             ["Bucket rate", site.bucketRate != null ? `${formatCurrency(site.bucketRate)}/hr` : "—"],
             ["Brekar rate", site.breakerRate != null ? `${formatCurrency(site.breakerRate)}/hr` : "—"],
+            ...Object.entries(site.toolRates).map(([tool, rate]): [string, string] => [`${tool} rate`, `${formatCurrency(rate)}/hr`]),
             ["Machines working now", machinesWorking.length > 0 ? machinesWorking.map((m) => m.name).join(", ") : "None"],
           ]}
         />

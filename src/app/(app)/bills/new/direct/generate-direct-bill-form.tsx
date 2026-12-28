@@ -26,7 +26,7 @@ import { DueAndRounding, roundPaise } from "@/components/bill/bill-extras";
 import { SubmitBar } from "@/components/bill/editor/submit-bar";
 import { QrChoice, qrDefault, type PaymentQrOptions } from "@/components/bill/qr-choice";
 import { BillPreviewDialog } from "@/components/bill/bill-preview-dialog";
-import { sitesForCustomer, type SiteOption } from "@/components/bill/site-defaults";
+import { siteRateFor, sitesForCustomer, type SiteOption } from "@/components/bill/site-defaults";
 
 import { todayLocal } from "@/lib/utils/dates";
 type Excavator = {
@@ -98,6 +98,7 @@ export function GenerateDirectBillForm({
   const breakerHours = breakerManual ?? recorded?.breaker ?? 0;
   const setBucketHours = (v: number) => setBucketManual(v);
   const setBreakerHours = (v: number) => setBreakerManual(v);
+  const site = sitesForCustomer(sites, customerId)[0];
   // Other tools (e.g. Chaining) work the same way: the recorded ones appear by themselves.
   const [otherManual, setOtherManual] = useState<OtherToolRow[] | null>(null);
   const [otherRates, setOtherRates] = useState<Record<string, string>>({});
@@ -107,7 +108,7 @@ export function GenerateDirectBillForm({
       key,
       name: t.name,
       hours: String(t.hours),
-      rate: otherRates[t.name.toLowerCase()] ?? "",
+      rate: otherRates[t.name.toLowerCase()] ?? String(siteRateFor(site, t.name) ?? ""),
     }));
   const changeOther = (rows: OtherToolRow[]) => {
     setOtherManual(rows);
@@ -128,7 +129,6 @@ export function GenerateDirectBillForm({
     setStartMeter(null);
     setEndMeter(null);
   };
-  const site = sitesForCustomer(sites, customerId)[0];
   const [bucketRate, setBucketRate] = useState(Number(site?.bucketRate) || 0);
   const [breakerRate, setBreakerRate] = useState(Number(site?.breakerRate) || 0);
   const formRef = useRef<HTMLFormElement>(null);

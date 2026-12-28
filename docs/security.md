@@ -99,7 +99,9 @@ choice for credential-stuffing defence.
   It is available in Settings → Change Password, and is refused during a support
   impersonation session.
 * **Session lifetime**: the session cookie is an HttpOnly, Secure, `SameSite=None` JWT with an
-  explicit 30-day maximum (`src/lib/auth.ts`). The lifetime is not the only gate: every request
+  explicit 30-day maximum (`src/lib/auth.ts`). **Operator** logins are the exception: they are re-issued
+  for 400 days (the browser limit) as the app is used (`src/lib/operator-session.ts`), so an operator
+  stays logged in until they log out, their PIN is changed, or their login is disabled. The lifetime is not the only gate: every request
   re-checks the account in the database, so revocation is immediate, not at expiry.
 * **Sign out everywhere**: Settings → "Sign out of all devices" (`POST /api/auth/sign-out-everywhere`)
   bumps `User.tokenVersion`, ending every session on every device including the caller's, without a

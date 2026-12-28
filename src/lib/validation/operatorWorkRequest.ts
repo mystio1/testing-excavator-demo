@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { ATTACHMENT_VALUES, TOOL_REQUIRED_MESSAGE } from "@/lib/attachments";
+import { TOOL_REQUIRED_MESSAGE } from "@/lib/attachments";
 
-/** The tool (attachment) is compulsory on every operator submission. Only the
- * canonical English values are accepted — the picker always sends those. */
-export const toolField = z.enum(ATTACHMENT_VALUES, { message: TOOL_REQUIRED_MESSAGE });
+/** The tool (attachment) is compulsory on every operator submission. The service then accepts only
+ * the standard tools and those the business has added to a site (see toolProblem). */
+export const toolField = z.string(TOOL_REQUIRED_MESSAGE).trim().min(1, TOOL_REQUIRED_MESSAGE).max(40, TOOL_REQUIRED_MESSAGE);
 
 /** A calendar day typed into a date input ("YYYY-MM-DD"). Stored as the UTC
  * midnight of that day — the same convention the daily-log date uses. */

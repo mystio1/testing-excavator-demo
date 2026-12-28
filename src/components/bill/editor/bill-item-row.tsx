@@ -4,6 +4,7 @@ import { Copy, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/native-select";
+import { useTools } from "@/components/tools-context";
 import { formatCurrency } from "@/lib/utils/currency";
 import { MachineOptions, SITE_LIST_ID, toolOptions } from "./form-parts";
 import { TaxSelect } from "../tax-select";
@@ -44,6 +45,7 @@ export function BillItemRow({
   tax: RowTax;
 }) {
   const n = index + 1;
+  const tools = useTools();
   return (
     <div className={`grid ${tax ? GRID_COLS_TAX : GRID_COLS} items-center gap-1 border-t py-1.5`}>
       <NativeSelect
@@ -117,7 +119,7 @@ export function BillItemRow({
         className={`${cellClass} min-w-0`}
       >
         <option value="">—</option>
-        {toolOptions(row.attachment).map((t) => (
+        {toolOptions(tools, row.attachment).map((t) => (
           <option key={t} value={t}>
             {t}
           </option>

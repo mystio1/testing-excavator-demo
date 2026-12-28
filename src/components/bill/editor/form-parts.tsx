@@ -3,7 +3,6 @@
 import { useId, type ReactNode } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ATTACHMENT_VALUES } from "@/lib/attachments";
 import { cn } from "@/lib/utils";
 import type { BillFormOptions } from "./types";
 
@@ -79,11 +78,9 @@ export function MachineOptions({ excavators }: { excavators: BillFormOptions["ex
   );
 }
 
-export const TOOL_OPTIONS = ATTACHMENT_VALUES;
-
-/** The tools to offer on a row, with whatever tool it already has. */
-export const toolOptions = (current: string): string[] =>
-  !current || TOOL_OPTIONS.some((t) => t === current) ? [...TOOL_OPTIONS] : [...TOOL_OPTIONS, current];
+/** The tools to offer on a row (see useTools), with whatever tool it already has. */
+export const toolOptions = (tools: readonly string[], current: string): string[] =>
+  !current || tools.includes(current) ? [...tools] : [...tools, current];
 
 /** A pressable chip (machine picker, GST rate). 44px tall, visible focus ring. */
 export function ChoiceChip({

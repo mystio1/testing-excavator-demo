@@ -140,6 +140,7 @@ describe("authentication", () => {
       "hasPin",
       "ownerName",
       "ownerPhone",
+      "tools",
     ]);
     expect(body.frozen).toBe(false);
   });

@@ -7,11 +7,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/native-select";
+import { useTools } from "@/components/tools-context";
 import { swrFetcher } from "@/lib/api-client";
 import type { RecordedLines } from "@/lib/services/recordedLines";
 import { formatHours } from "@/lib/utils/hours";
 import { todayIso } from "./bill-math";
-import { CheckboxField, ChoiceChip, Field, FormAlert, SITE_LIST_ID, TOOL_OPTIONS } from "./form-parts";
+import { CheckboxField, ChoiceChip, Field, FormAlert, SITE_LIST_ID } from "./form-parts";
 import type { BillFormOptions, QuickFillParams } from "./types";
 import { siteRateFor, type SiteOption } from "../site-defaults";
 
@@ -55,6 +56,7 @@ export function QuickFill({
   const [perDay, setPerDay] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const machinesLabelId = useId();
+  const tools = useTools();
 
   // Once customer, machines and dates are chosen, the recorded work is looked up and offered
   // in place of the typed hours.
@@ -173,7 +175,7 @@ export function QuickFill({
                       className="h-11 min-w-0"
                     >
                       <option value="">Select tool</option>
-                      {TOOL_OPTIONS.map((t) => (
+                      {tools.map((t) => (
                         <option key={t} value={t}>
                           {t}
                         </option>

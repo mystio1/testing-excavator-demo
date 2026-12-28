@@ -363,6 +363,8 @@ model Site {
   // that applied then, and bills keep their own snapshot (BillItem.ratePerHour).
   bucketRate  Decimal? @db.Decimal(14, 2)
   breakerRate Decimal? @db.Decimal(14, 2)
+  // Rates of the other tools, by name: {"Chaining": 1800}. Matched ignoring capitals.
+  toolRates   Json?
   createdAt   DateTime @default(now())
 
   business     Business          @relation(fields: [businessId], references: [id], onDelete: Cascade)
@@ -385,6 +387,7 @@ model SiteRateHistory {
   siteId        String
   bucketRate    Decimal? @db.Decimal(14, 2)
   breakerRate   Decimal? @db.Decimal(14, 2)
+  toolRates     Json?
   effectiveFrom DateTime
   createdAt     DateTime @default(now())
 

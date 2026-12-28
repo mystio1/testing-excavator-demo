@@ -315,7 +315,7 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
     title: "Site hourly rates and changing them",
     keywords: ["rate", "rate change", "bucket rate", "breaker rate", "per hour rate", "bhav", "kiraya", "rent", "effective from"],
     body:
-      "Each site has a Bucket rate and a Breaker rate per hour. To change them, open the site in Site Analysis and use the rates card with an \"Effective from\" date (it cannot be in the future). " +
+      "Each site has a Bucket rate and a Breaker rate per hour. Add Tool on the same card adds any other tool with its own rate; it then appears wherever a tool is chosen. To change them, open the site in Site Analysis and use the rates card with an \"Effective from\" date (it cannot be in the future). " +
       "Unbilled work is valued at the rate in force on the day it was done. Bills already made never change. Chaining and other tools have no rate. " +
       "Old rate entries cannot be edited; add a new rate to correct one. Site rates are hourly only. For a machine on a fixed monthly rent, use Monthly Mode on the machine's page.",
   },
@@ -495,9 +495,9 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
       "The date filter at the top of Home applies to every figure below it; it starts on this month.\n" +
       "- Revenue: approved hours worked in the chosen dates × the site's set rate, plus monthly rental, minus diesel, billed or not. Detail lists machines.\n" +
       "- Amount Received: payments dated in the chosen dates.\n" +
-      "- Total Amount: bills dated in those dates (including GST) plus monthly rental plus approved work in those dates not yet billed (at site rates). Detail shows each part.\n" +
+      "- Total Amount: bills of those dates (with GST), monthly rental and approved work not billed yet (at site rates).\n" +
       "- Pending Amount: Total Amount minus what has been paid on those bills. Its Detail button shows the parts and which customers owe. All-time pending is written under the filter.\n" +
-      "The Collection Summary's Detail button lists each customer with a bill in those dates: name, received and remaining.\n" +
+      "Collection Summary splits the Total Amount into collected, billed not paid and not billed yet; Detail lists customers.\n" +
       "The charts, hours, profit, collection summary, top customers and recent activity follow the same dates. Total Customers and alerts do not.",
   },
   {
@@ -505,8 +505,9 @@ export const KNOWLEDGE: KnowledgeEntry[] = [
     title: "How profit is calculated",
     keywords: ["profit", "fayda", "munafa", "nafa", "loss", "nuksan", "profit kaise", "margin", "business profit"],
     body:
-      "Business Profit on the dashboard covers the current month. Revenue is the total of bills made this month, including GST. Expenses are service costs recorded this month plus operator salary (monthly salary + bonuses). " +
-      "Profit = revenue − expenses. Diesel, repairs outside service records, operator advances and work not yet billed are not counted, so treat it as an estimate.",
+      "Business Profit on Home follows the date filter. Its revenue is the same figure as the Revenue card: approved hours × the site's set rate, plus monthly rent, minus diesel. " +
+      "Expenses are operator salary, service records, repairs and other recorded expenses. Diesel is not an expense again, because it is already off the revenue. " +
+      "Profit = revenue − expenses. Bills, GST, bill charges and operator advances do not change it. Detail shows every part.",
   },
   {
     id: "reports.mismatch",

@@ -108,6 +108,7 @@ export default function DashboardPage() {
   // Say so and dim them, rather than showing old numbers under the new dates' label.
   const stale = data.range?.from !== range.from || data.range?.to !== range.to;
   const dim = stale ? "pointer-events-none opacity-45 transition-opacity" : "transition-opacity";
+  const notBilled = cards.totalAmountDetail.unbilled + cards.totalAmountDetail.rental;
   const firstName = ownerName.split(" ")[0];
 
   return (
@@ -244,7 +245,7 @@ export default function DashboardPage() {
               <SectionTitle icon={Wallet} tone="info">
                 Collection Summary
               </SectionTitle>
-              <p className="mt-1 text-xs text-muted-foreground">Bills dated {periodLabel}</p>
+              <p className="mt-1 text-xs text-muted-foreground">Share of the Total Amount, {periodLabel}</p>
             </div>
             <CollectionDetailButton
               customers={[
@@ -254,11 +255,16 @@ export default function DashboardPage() {
               ]}
               received={paymentCollection.totalReceived}
               remaining={paymentCollection.totalPending}
+              unbilled={notBilled}
               periodLabel={periodLabel}
             />
           </CardHeader>
           <CardContent>
-            <CollectionSummary collected={paymentCollection.totalReceived} pending={paymentCollection.totalPending} />
+            <CollectionSummary
+              collected={paymentCollection.totalReceived}
+              unpaid={paymentCollection.totalPending}
+              unbilled={notBilled}
+            />
           </CardContent>
         </Card>
       </div>
@@ -296,12 +302,13 @@ export default function DashboardPage() {
             <SectionTitle icon={Trophy} tone="success">
               Top Customers
             </SectionTitle>
+            <p className="mt-1 text-xs text-muted-foreground">Bills and work not billed yet, {periodLabel}</p>
           </CardHeader>
           <CardContent>
             {topCustomers.length > 0 ? (
               <TopCustomers customers={topCustomers} />
             ) : (
-              <p className="py-4 text-center text-sm text-muted-foreground">No bills in these dates.</p>
+              <p className="py-4 text-center text-sm text-muted-foreground">No work or bills in these dates.</p>
             )}
           </CardContent>
         </Card>

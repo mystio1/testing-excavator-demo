@@ -1,6 +1,7 @@
 import { hiresFor, hireTotal } from "./monthly";
 import { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
+import { readToolRates } from "@/lib/attachments";
 import { LIVE_BILL } from "@/lib/services/billLifecycle";
 import { ApiHttpError } from "@/lib/api-error";
 import { dec, round2 } from "@/lib/money";
@@ -160,7 +161,7 @@ export function entriesCte(scope: Scope): Prisma.Sql {
       SELECT x.*,
              (CASE WHEN lower(COALESCE(x.attachment, '')) LIKE '%bucket%' THEN 'BUCKET'
                    WHEN lower(COALESCE(x.attachment, '')) LIKE '%breaker%' OR lower(COALESCE(x.attachment, '')) LIKE '%brekar%' THEN 'BREAKER'
-                   ELSE 'OTHER' END) AS wtype,
+                   ELSE 'OTHER' END) AS kind,
              sum(x.hours) OVER (PARTITION BY x."sessionId") AS "sessHours",
              count(*) OVER (PARTITION BY x."sessionId") AS "sessCnt"
       FROM base x
@@ -173,19 +174,21 @@ export function entriesCte(scope: Scope): Prisma.Sql {
              (mh.id IS NOT NULL) AS "onHire",
              bi.amount AS "biAmount",
              ${BILL_PAID_FRACTION_SQL} AS "paidFrac",
-             -- unbilled valuation: hours x the rate in force on the work date (OTHER is unpriced)
-             (CASE WHEN mh.id IS NOT NULL THEN 0 ELSE e.hours * COALESCE(
-                CASE e.wtype
+             -- a tool with a rate of its own is that tool, also when it is called e.g. "Rock Breaker"
+             (CASE WHEN tr.rate IS NOT NULL THEN 'OTHER' ELSE e.kind END) AS wtype,
+             -- unbilled valuation: hours x the rate in force on the work date (a tool without one is unpriced)
+             (CASE WHEN mh.id IS NOT NULL THEN 0 ELSE e.hours * COALESCE(tr.rate,
+                CASE e.kind
                   WHEN 'BUCKET' THEN (CASE WHEN r.id IS NULL THEN st."bucketRate" ELSE r."bucketRate" END)
                   WHEN 'BREAKER' THEN (CASE WHEN r.id IS NULL THEN st."breakerRate" ELSE r."breakerRate" END)
                   ELSE 0 END, 0) END) AS uv,
-             (CASE e.wtype
+             COALESCE(tr.rate, CASE e.kind
                 WHEN 'BUCKET' THEN (CASE WHEN r.id IS NULL THEN st."bucketRate" ELSE r."bucketRate" END)
                 WHEN 'BREAKER' THEN (CASE WHEN r.id IS NULL THEN st."breakerRate" ELSE r."breakerRate" END)
                 END) AS rate,
              -- unbilled Bucket / Breaker work at a site with no rate for that type yet: valued at 0
              -- until the site's rate is entered (Machine Performance asks for it)
-             (mh.id IS NULL AND bi.id IS NULL AND e.hours > 0 AND (CASE e.wtype
+             (mh.id IS NULL AND bi.id IS NULL AND tr.rate IS NULL AND e.hours > 0 AND (CASE e.kind
                 WHEN 'BUCKET' THEN (CASE WHEN r.id IS NULL THEN st."bucketRate" ELSE r."bucketRate" END) IS NULL
                 WHEN 'BREAKER' THEN (CASE WHEN r.id IS NULL THEN st."breakerRate" ELSE r."breakerRate" END) IS NULL
                 ELSE FALSE END)) AS "rateMissing"
@@ -200,7 +203,7 @@ export function entriesCte(scope: Scope): Prisma.Sql {
         AND EXISTS (SELECT 1 FROM "Bill" live WHERE live.id = bi."billId" AND live.lifecycle = 'ISSUED')
       LEFT JOIN "Bill" bl ON bl.id = bi."billId" AND bl."businessId" = ${b}
       LEFT JOIN LATERAL (
-        SELECT h.id, h."bucketRate", h."breakerRate"
+        SELECT h.id, h."bucketRate", h."breakerRate", h."toolRates"
         FROM "SiteRateHistory" h
         WHERE h."siteId" = e."siteId" AND h."businessId" = ${b}
         ORDER BY (h."effectiveFrom" <= e.date) DESC,
@@ -208,6 +211,12 @@ export function entriesCte(scope: Scope): Prisma.Sql {
                  h."effectiveFrom" ASC, h."createdAt" DESC
         LIMIT 1
       ) r ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT t.value::numeric AS rate
+        FROM jsonb_each_text(COALESCE(CASE WHEN r.id IS NULL THEN st."toolRates" ELSE r."toolRates" END, '{}'::jsonb)) t
+        WHERE lower(trim(t.key)) = lower(trim(e.attachment))
+        LIMIT 1
+      ) tr ON TRUE
     ),
     pre2 AS (
       SELECT p.*,
@@ -511,6 +520,16 @@ export async function getUnbilledByCustomer(businessId: string, customerIds?: st
   return new Map(rows.map((r) => [r.customerId, round2(dec(r.amount))]));
 }
 
+/** Work not billed yet per customer, by work date: its value at site rates and its hours. */
+export async function getUnbilledWorkByCustomer(businessId: string, range?: { from: Date; to: Date }) {
+  const rows = await db.$queryRaw<{ customerId: string; amount: string; hours: number }[]>(Prisma.sql`
+    ${entriesCte({ businessId })}
+    SELECT "customerId", COALESCE(sum(uv), 0)::text AS amount, COALESCE(sum(hours), 0)::float8 AS hours
+    FROM val WHERE NOT billed AND ${dateCond({ businessId, from: range?.from, to: range?.to })}
+    GROUP BY "customerId"`);
+  return new Map(rows.map((r) => [r.customerId, { amount: dec(r.amount), hours: num(r.hours) }]));
+}
+
 /** One customer's unbilled work, site by site and work type by work type. */
 export async function getCustomerUnbilledWork(businessId: string, customerId: string): Promise<CustomerSiteWork[]> {
   const rows = await db.$queryRaw<AggRow[]>(Prisma.sql`
@@ -655,16 +674,6 @@ export async function getUnpricedWork(businessId: string, from: Date, to: Date, 
       AND ${all ? Prisma.sql`NOT v."onHire" AND v.rate IS NULL` : Prisma.sql`v."rateMissing"`}
     ORDER BY v.date DESC, v."enteredAt" DESC, v."entryId" LIMIT 30`);
   return rows;
-}
-
-/** Diesel litres filled per machine in the window (approved entries only). */
-export async function getDieselLitresByMachine(businessId: string, from: Date, to: Date) {
-  const rows = await db.$queryRaw<{ excavatorId: string; litres: number }[]>(Prisma.sql`
-    ${entriesCte({ businessId })}
-    SELECT "excavatorId", COALESCE(sum(diesel), 0)::float8 AS litres
-    FROM val WHERE date >= ${from}::timestamp AND date <= ${to}::timestamp
-    GROUP BY "excavatorId"`);
-  return new Map(rows.map((r) => [r.excavatorId, num(r.litres)]));
 }
 
 export type MachineRow = Totals & {
@@ -1053,6 +1062,7 @@ export async function getSiteAnalysis(businessId: string, siteId: string, f: Sit
       customerMobile: site.customer?.mobile ?? null,
       bucketRate: site.bucketRate === null ? null : dec(site.bucketRate).toNumber(),
       breakerRate: site.breakerRate === null ? null : dec(site.breakerRate).toNumber(),
+      toolRates: readToolRates(site.toolRates),
     },
     filters: { from: f.from ?? null, to: f.to ?? null, excavatorId: f.excavatorId ?? null },
     machine,
@@ -1084,6 +1094,7 @@ export async function getSiteAnalysis(businessId: string, siteId: string, f: Sit
       id: h.id,
       bucketRate: h.bucketRate === null ? null : dec(h.bucketRate).toNumber(),
       breakerRate: h.breakerRate === null ? null : dec(h.breakerRate).toNumber(),
+      toolRates: readToolRates(h.toolRates),
       effectiveFrom: h.effectiveFrom.toISOString().slice(0, 10),
     })),
     // The customer's own totals across ALL their bills / sites (not summed from sites: no double counting).

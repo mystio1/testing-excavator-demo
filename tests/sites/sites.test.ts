@@ -336,6 +336,43 @@ describe("rates: effective-dated history, bills keep their snapshot", () => {
   });
 });
 
+describe("rates of other tools", () => {
+  const revenue = async (siteId: string) => (await getSiteAnalysis(t.businessId, siteId))!.summary.revenue;
+  const set = async (id: string, toolRates?: { name: string; rate: number }[], effectiveFrom?: string) => {
+    const res = await ratesRoute(req("PATCH", "/x", { body: { bucketRate: 1000, breakerRate: 1500, toolRates, effectiveFrom } }), ctx({ id }));
+    expect(res.status).toBe(200);
+    return (await getSiteAnalysis(t.businessId, id))!.site;
+  };
+
+  it("prices a tool's work, also what was done before the tool was added", async () => {
+    const made = await createSite(t.businessId, t.actor, { name: "Tool Site", type: "SELF_SITE", status: "ACTIVE", bucketRate: 1000, breakerRate: 1500 });
+    if ("error" in made) throw new Error(made.error);
+    const id = made.site.id;
+    await sessionless(t, id, { date: "2026-05-01", hours: 2, attachment: "Bucket" });
+    await sessionless(t, id, { date: "2026-05-02", hours: 3, attachment: "chaining " });
+    await sessionless(t, id, { date: "2026-05-03", hours: 4, attachment: "Rock Breaker" });
+    expect(await revenue(id)).toBe(2000 + 0 + 6000); // Chaining has no rate; Rock Breaker takes the Breaker rate
+
+    expect((await set(id, [{ name: "Chaining", rate: 1800.5 }, { name: "Rock Breaker", rate: 2500 }])).toolRates).toEqual({ Chaining: 1800.5, "Rock Breaker": 2500 });
+    expect(await revenue(id)).toBe(2000 + 5401.5 + 10000);
+    const { workType } = (await getSiteAnalysis(t.businessId, id))!;
+    expect(workType).toMatchObject({ breaker: { hours: 0 }, other: { hours: 7, revenue: 15401.5 } });
+
+    // A changed rate starts on its date, and an older app that sends no tools keeps them.
+    await sessionless(t, id, { date: "2026-06-10", hours: 1, attachment: "Chaining" });
+    await set(id, [{ name: "Chaining", rate: 2000 }, { name: "Rock Breaker", rate: 2500 }], "2026-06-01");
+    expect((await set(id)).toolRates).toEqual({ Chaining: 1800.5, "Rock Breaker": 2500 });
+    expect(await revenue(id)).toBe(2000 + 5401.5 + 10000 + 2000);
+  });
+
+  it("refuses a tool named twice, without a rate, or with its own box", async () => {
+    const id = (await db.site.findFirstOrThrow({ where: { businessId: t.businessId, name: "Tool Site" } })).id;
+    for (const toolRates of [[{ name: "Auger", rate: 1 }, { name: " auger", rate: 2 }], [{ name: "Auger", rate: 0 }], [{ name: "Brekar", rate: 5 }], [{ name: " ", rate: 5 }]]) {
+      expect((await ratesRoute(req("PATCH", "/x", { body: { bucketRate: 1, breakerRate: 1, toolRates } }), ctx({ id }))).status).toBe(422);
+    }
+  });
+});
+
 describe("API compatibility and routes", () => {
   it("the legacy /api/site-analysis response is unchanged", async () => {
     const res = await legacy(req("GET", "/api/site-analysis"));

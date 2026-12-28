@@ -525,11 +525,11 @@ export async function listUnbilledWorkSessions(
       excavator: { select: { id: true, name: true, machineNumber: true, minimumHours: true, hourlyRates: true } },
       dailyLogs: BILLABLE_LOGS,
       site: { select: {
-        name: true, bucketRate: true, breakerRate: true,
+        name: true, bucketRate: true, breakerRate: true, toolRates: true,
         rateHistory: {
           where: { businessId },
           orderBy: [{ effectiveFrom: "desc" }, { createdAt: "desc" }],
-          select: { effectiveFrom: true, bucketRate: true, breakerRate: true },
+          select: { effectiveFrom: true, bucketRate: true, breakerRate: true, toolRates: true },
         },
       } },
     },

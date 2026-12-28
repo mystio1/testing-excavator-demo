@@ -23,6 +23,8 @@ import { DieselDeduction } from "@/components/bill/editor/diesel-fields";
 import { QrChoice, qrDefault, type PaymentQrOptions } from "@/components/bill/qr-choice";
 import { BillPreviewDialog } from "@/components/bill/bill-preview-dialog";
 import { todayLocal } from "@/lib/utils/dates";
+import type { ToolRates } from "@/lib/attachments";
+import { siteRateFor } from "@/components/bill/site-defaults";
 type Session = {
   id: string;
   excavatorName: string;
@@ -31,6 +33,7 @@ type Session = {
   siteName: string;
   bucketRate: number;
   breakerRate: number;
+  toolRates?: ToolRates;
   attachment: string | null;
   startDate: string;
   endDate: string;
@@ -125,7 +128,7 @@ export function GenerateBillForm({
 
   const selectedSessions = useMemo(() => sessions.filter(s => selected[s.id]).map(s => {
     const attachment = s.attachment?.trim() || tools[s.id] || "";
-    const saved = /breaker|brekar/i.test(attachment) ? s.breakerRate : /bucket/i.test(attachment) ? s.bucketRate : 0;
+    const saved = siteRateFor(s, attachment) ?? 0;
     const own = Object.entries(s.machineRates ?? {}).find(([tool]) => tool.toLowerCase() === attachment.toLowerCase())?.[1] ?? 0;
     const group = JSON.stringify([s.siteId, attachment, saved]);
     return { ...s, attachment, group, ratePerHour: Number(rates[group] ?? (saved || own)) || 0, taxId: groupTaxes[group] ?? taxId };

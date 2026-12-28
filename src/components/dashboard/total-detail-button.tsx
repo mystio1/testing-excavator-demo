@@ -152,12 +152,15 @@ export function CollectionDetailButton({
   customers,
   received,
   remaining,
+  unbilled,
   periodLabel,
 }: {
   /** Every customer with a bill in these dates, fully paid ones too. */
   customers: PaymentCollectionCustomer[];
   received: number;
   remaining: number;
+  /** Work and monthly rent without a bill yet, which no customer above shows. */
+  unbilled: number;
   periodLabel: string;
 }) {
   const rows = [...customers].sort((a, b) => b.pending - a.pending || a.name.localeCompare(b.name));
@@ -192,6 +195,7 @@ export function CollectionDetailButton({
           </tfoot>
         </table>
       )}
+      {unbilled > 0 && <Note>This list is from bills. Another {formatCurrency(unbilled)} of work and monthly rent is not billed yet.</Note>}
     </DetailDialog>
   );
 }
